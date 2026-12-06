@@ -6,7 +6,7 @@ points at tabletop objects from one camera and answers the arm's primitive contr
 
 - `tools/`: the dataset builders, the trainers, the lab and the evals
 - `vla/`: the contract parser; `robot/`, `mj/`: kinematics and the MuJoCo scene
-- `tests/`: the suite, run with `pytest projects/so101-pointing/tests`
+- `tests/`: the suite, run with `pytest arm-lab/tests`
 - datasets and adapters live on Hugging Face; `data/` is never committed
 
 ## What runs
