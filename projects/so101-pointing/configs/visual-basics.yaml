@@ -1,0 +1,60 @@
+# Stage 1: description, not action. The model learns to read the table before it learns
+# to drive the arm: 3 000 multi-turn conversations over 13 800 turns, pictures in every
+# user turn, no numbers anywhere in the answers.
+#
+# Three epochs of ~2.4M tokens is roughly 12-15 minutes on one RTX PRO 6000. There is no
+# action target in this corpus — the waypoint format is stage 2's problem.
+
+# --- Model ---
+model_name_or_path: mistralai/Ministral-3-3B-Instruct-2512-BF16
+use_liger_kernel: false               # Liger has no applier for this class; on, the run only warns
+
+# --- Dataset: one conversation per scene, pictures inside the parts ---
+dataset:
+- styal/visual-basics@train
+conversation_field: messages
+test_size: 0.02                       # 60 held-out scenes: a training-time check only,
+                                      # the real scoring is per question kind afterwards
+
+# --- LoRA, wrapping the vision tower as well as the language model ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules: all-linear       # Pixtral tower + projector + language model
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 1.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-4
+lr_scheduler_type: cosine
+warmup_steps: 8
+
+# --- Sequence length ---
+max_length: 8192                      # a conversation is ~700 tokens: five turns, five pictures
+packing: false                        # not supported on the VLM path
+
+# --- Output ---
+output_dir: checkpoints/visual-basics
+push_to_hub: true
+hub_model_id: styal/so101-visual-basics-lora
+hub_private_repo: true
+save_steps: 100
+save_total_limit: 2
+eval_steps: 100
+eval_strategy: steps
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+assistant_message_template: "[/INST]"

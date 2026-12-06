@@ -1,0 +1,47 @@
+# Skill 1: touch. One epoch on 1 439 episodes, continuing from the description adapter —
+# the model has already learned to read the table, and this teaches it to move.
+#
+# 724 steps of eight conversations over two epochs: ~45 minutes on one RTX PRO 6000.
+
+model_name_or_path: mistralai/Ministral-3-3B-Instruct-2512-BF16
+use_liger_kernel: false
+
+dataset:
+- styal/so101-touch@train
+conversation_field: messages
+test_size: 0.02                       # 28 held-out episodes, a training-time check only
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules: all-linear
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-4
+lr_scheduler_type: cosine
+warmup_steps: 8
+
+max_length: 8192
+packing: false
+
+output_dir: checkpoints/touch-2ep
+push_to_hub: true
+hub_model_id: styal/so101-touch-lora-2ep
+hub_private_repo: true
+save_steps: 60
+save_total_limit: 2
+eval_steps: 60
+eval_strategy: steps
+save_only_model: true
+
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+
+assistant_message_template: "[/INST]"

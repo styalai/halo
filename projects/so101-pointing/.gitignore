@@ -1,0 +1,12 @@
+# Ignore the environment, the weights and the recorded episodes: they are large, and the
+# Hub has the datasets and the checkpoints. What belongs in a commit is the code.
+__pycache__/
+*.pyc
+.venv/
+depthpro2-s/.venv/
+depthpro2-*/*.safetensors
+tools/ml-depth-pro-2/
+data/
+*.log
+MUJOCO_LOG.TXT
+.DS_Store

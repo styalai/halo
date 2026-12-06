@@ -1,0 +1,44 @@
+"""The depth picture beside the frame: one legend, the same meaning on every turn."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from vla.depth import FAR, NEAR, colour
+
+
+def test_near_is_red_and_far_is_blue():
+    picture = colour(np.array([[NEAR, FAR]]))
+    near, far = picture[0, 0], picture[0, 1]
+    assert near[0] > 200 and near[2] < 40                  # near: red, little blue
+    assert far[2] > 200 and far[0] < 40                    # far: blue, little red
+
+
+def test_a_colour_means_one_distance_whatever_else_is_in_the_frame():
+    """The legend is fixed, so the same depth is the same colour on every turn.
+
+    A per-frame scale would make a 0.7 m table red in one frame and green in the next,
+    which is a different language each time the model looks.
+    """
+    alone = colour(np.array([[0.7]]))
+    crowded = colour(np.array([[0.5, 0.7, 1.5]]))
+    assert np.array_equal(alone[0, 0], crowded[0, 1])
+
+
+def test_beyond_the_legend_is_clipped_not_wrapped():
+    assert np.array_equal(colour(np.array([[5.0]]))[0, 0],
+                          colour(np.array([[FAR + 10]]))[0, 0])
+    assert np.array_equal(colour(np.array([[0.0]]))[0, 0],
+                          colour(np.array([[NEAR - 1]]))[0, 0])
+
+
+def test_nan_does_not_paint_the_frame():
+    """Depth Pro returns infinity or NaN where it has nothing; it must not look like near."""
+    picture = colour(np.array([[np.nan, FAR]]))
+    assert np.array_equal(picture[0, 0], picture[0, 1])
+
+
+def test_red_falls_as_depth_rises():
+    depth = np.linspace(NEAR, FAR, 9).reshape(1, -1)
+    red = colour(depth)[0, :, 0]
+    assert np.all(np.diff(red.astype(int)) <= 0)
