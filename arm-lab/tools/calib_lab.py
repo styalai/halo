@@ -716,14 +716,16 @@ class Lab:
                 here = back
             over_here = self.highest_tip(float(here[0]), float(here[1]), plan_grip)
             over_there = self.highest_tip(float(point[0]), float(point[1]), plan_grip)
-            # Cross at the higher endpoint. Taking the lower one descended to bench
-            # height before the x/y move finished, and the shoulder then dragged on the
-            # table and stopped at its physical limit.
-            across_at = max(over_here, over_there)
+            # Cross high between the endpoints, but do not require the destination's
+            # x/y at that height: a far target is only reachable low, and solving it high
+            # returns a low pose that makes the path jump. The final staging point above
+            # the destination is the highest height that destination actually reaches.
+            cross_at = max(over_here, over_there)
+            target_at = over_there
             # never plan a climb to a height the arm is already above
             over_here = max(over_here, float(here[2]))
             up_top = np.array([here[0], here[1], over_here])
-            across_top = np.array([point[0], point[1], across_at])
+            across_top = np.array([point[0], point[1], target_at])
             legs += self._line(here, up_top, 0.015, plan_grip, self.q[:5])
             # cross along the skyline: at each step as high as the arm can hold there,
             # so the drop onto the target is short and vertical instead of a long
@@ -733,20 +735,23 @@ class Lab:
             for index in range(1, steps + 1):
                 xy = up_top[:2] + span * (index / steps)
                 if index == steps:
-                    height = across_at
+                    height = target_at
                 else:
-                    height = max(across_at, 0.95 * self.highest_tip(float(xy[0]),
-                                                                   float(xy[1]), plan_grip))
+                    height = max(cross_at, 0.95 * self.highest_tip(float(xy[0]),
+                                                                  float(xy[1]), plan_grip))
                 along, _ = self.solve_tip([xy[0], xy[1], height], plan_grip,
                                           seed=legs[-1])
                 legs.append(np.asarray(along, dtype=float))
             legs += self._line(across_top, point, 0.010, aim, legs[-1])
-            if across_at < CLEARANCE - 1e-6:
-                note = f"travelling at {across_at:.3f} m "
+            if cross_at < CLEARANCE - 1e-6:
+                note = f"travelling at {cross_at:.3f} m "
         else:
             legs = self._line(here, point, 0.010, aim, self.q[:5])
         ok = True
-        legs = self.clear_of_bench(legs)
+        # Do not rewrite this path leg by leg: clear_of_bench lifted individual descent
+        # legs back to 0.117 m, so the arm visibly bounced up and down on the way in.
+        # travel_to already climbs before crossing; the final descent is meant to reach
+        # the bench target.
         self.target_q = np.asarray(legs[0], dtype=float)
         self.final_joints = np.asarray(legs[-1], dtype=float)
         self.queue = [np.asarray(leg, dtype=float) for leg in legs[1:]]
