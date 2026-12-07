@@ -527,6 +527,28 @@ class Lab:
         self.close_then = []
         self.message = "back to the ready pose"
 
+    def reset_scene(self) -> None:
+        """The fixed-seed scene and the ready pose, so consecutive tasks measure the same bench."""
+        self.scene.reset(self.scene.seed)
+        self.queue.clear()
+        self.leg_grips.clear()
+        self.close_then = []
+        self.close_at = None
+        self.pick_pending = False
+        self.pending_grip = None
+        self.carry = None
+        self.carried = False
+        self.grasp = None
+        self.contact_mm = None
+        self.closed_pct = None
+        self.push_moved = None
+        self.push_off = None
+        self.push_left = None
+        self.target = None
+        self.final_joints = None
+        self.place(ready_q(self.arm), 0.0)
+        self.message = "scene reset"
+
     def can_reach(self, point: np.ndarray, aim: float = 1.0) -> bool:
         """One solve, not five: is this point somewhere the arm can put its grasp point?
 
@@ -1522,6 +1544,8 @@ class Lab:
                     self.retract()
                 elif action.get("home"):
                     self.home()
+                elif action.get("reset_scene"):
+                    self.reset_scene()
                 elif "mode" in action:
                     self.set_mode(str(action["mode"]))
                 elif action.get("reveal"):
@@ -1828,6 +1852,8 @@ class Handler(BaseHTTPRequestHandler):
             LAB.request({"retract": True})
         elif self.path.startswith("/home"):
             LAB.request({"home": True})
+        elif self.path.startswith("/reset_scene"):
+            LAB.request({"reset_scene": True})
         elif self.path.startswith("/mode"):
             LAB.request({"mode": body.get("mode", "calibrate")})
         elif self.path.startswith("/reveal"):

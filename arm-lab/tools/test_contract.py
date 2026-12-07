@@ -35,7 +35,7 @@ import numpy as np
 from PIL import Image
 from io import BytesIO
 
-from tools.agent_lab import LabClient, passed
+from tools.agent_lab import LabClient, act_best, passed
 from vla.policy import VlmPolicy
 from vla.primitives import messages, parse_primitive
 
@@ -48,16 +48,31 @@ DIRECTIONS = ("left", "right", "near", "far")
 
 
 def batch() -> list[dict]:
-    tasks = []
-    for action in ("touch", "pick", "go"):
-        for colour in ("red", "green", "blue", "yellow"):
+    """The 12-task default covers every action, including three pushes.
+
+    The old order spent its first twelve trials on touch, pick and go, so a default run
+    never exercised push at all. Each of the first three colours contributes one task per
+    action and one push direction; the remaining twelve tasks extend the same grid.
+    """
+    colours = ("red", "green", "blue", "yellow")
+    tasks, pushed = [], set()
+    for index, colour in enumerate(colours[:3]):
+        for action in ("touch", "pick", "go"):
             tasks.append({"task": f"{action} the {colour} cube", "action": action,
                           "colour": colour})
-    for colour in ("red", "green", "blue"):
+        direction = DIRECTIONS[index]
+        tasks.append({"task": f"push the {colour} cube {direction}",
+                      "action": "push", "colour": colour, "direction": direction})
+        pushed.add((colour, direction))
+    for action in ("touch", "pick", "go"):
+        tasks.append({"task": f"{action} the yellow cube", "action": action,
+                      "colour": "yellow"})
+    for colour in colours[:3]:
         for direction in DIRECTIONS:
+            if (colour, direction) in pushed:
+                continue
             tasks.append({"task": f"push the {colour} cube {direction}",
-                          "action": "push", "colour": colour,
-                          "direction": direction})
+                          "action": "push", "colour": colour, "direction": direction})
     return tasks
 
 
@@ -153,8 +168,8 @@ def main() -> None:
     tasks = tasks[: args.trials]
     rows = []
     for index, item in enumerate(tasks):
-        lab._post("/home", {})
-        time.sleep(3.5)
+        lab.reset_scene()
+        time.sleep(1.0)
         state = lab.state()
         image = lab.frame()
         answer = ask(policy, image, item["task"], state, think=args.think)
@@ -165,6 +180,7 @@ def main() -> None:
             parsed = parse_primitive(answer.split("[retry without thinking]")[-1])
         row = {"index": index, **item, "answer": answer.strip()[:200],
                "usable": parsed.usable, "error": parsed.error,
+               "truth": state.get("cubes"), "state": state,
                "primitive": None, "result": None, "success": None}
         print(f"\n{index + 1:2d}/{len(tasks)} {item['task']!r}")
         print(f"   answer {answer.strip()[:120]!r}")
@@ -174,8 +190,8 @@ def main() -> None:
             if item["action"] == "push":
                 row["side"] = side_of(primitive["object"], primitive.get("toward"))
                 row["side_ok"] = row["side"] == item.get("direction")
-            result = lab.act(primitive["action"], primitive["object"][0],
-                             primitive["object"][1], primitive.get("toward"))
+            result = act_best(lab, primitive["action"], primitive["object"][0],
+                              primitive["object"][1], primitive.get("toward"))
             row["result"] = result
             row["success"] = passed(result, primitive["action"])
             if item["action"] == "push":

@@ -130,6 +130,10 @@ class LabClient:
         raw = urllib.request.urlopen(self.base + "/frame.png", timeout=30).read()
         return Image.open(io.BytesIO(raw)).convert("RGB")
 
+    def reset_scene(self) -> None:
+        """Restore the fixed-seed bench and ready pose between independent tasks."""
+        self._post("/reset_scene", {})
+
     def act(self, action: str, u: int, v: int, toward=None) -> dict:
         primitive = {"action": action, "object": [int(u), int(v)]}
         if toward is not None:
@@ -144,15 +148,34 @@ class LabClient:
             measured = (state.get("closed_pct") is not None if action == "pick"
                         else state.get("push_moved_mm") is not None if action == "push"
                         else state.get("contact_mm") is not None)
-            if moved and settled and (measured or action == "go"):
+            message_now = str(state.get("message") or "")
+            # A push that never reached the cube reports why, and produces no movement;
+            # waiting for a measurement it will never have costs the whole timeout.
+            push_failed = (action == "push" and message_now.startswith("push:")
+                           and not message_now.startswith("push: moved"))
+            if moved and settled and (measured or action == "go" or push_failed):
                 if action != "go":
                     time.sleep(0.3)      # let the final message replace the interim one
                     state = self.state()
-                return {"message": state.get("message"),
-                        "closed_pct": state.get("closed_pct"),
-                        "contact_mm": state.get("contact_mm"),
-                        "push_moved_mm": state.get("push_moved_mm"),
-                        "push_off_mm": state.get("push_off_mm"),
+                # The simulator keeps a previous action's measurements in its state. A
+                # message that did not produce one must not inherit it: a failed push
+                # would otherwise report the last successful push's distance as a pass.
+                message = str(state.get("message") or "")
+                closed = state.get("closed_pct")
+                contact = state.get("contact_mm")
+                push_moved = state.get("push_moved_mm")
+                push_off = state.get("push_off_mm")
+                if action == "pick" and not message.startswith("pick:"):
+                    closed = contact = None
+                elif action == "touch" and not message.startswith("touch:"):
+                    contact = None
+                elif action == "push" and not message.startswith("push: moved"):
+                    push_moved = push_off = None
+                return {"message": message,
+                        "closed_pct": closed,
+                        "contact_mm": contact,
+                        "push_moved_mm": push_moved,
+                        "push_off_mm": push_off,
                         "grasp": state.get("grasp")}
             time.sleep(0.4)
         return {"message": self.state().get("message"), "timeout": True}
@@ -175,8 +198,22 @@ def passed(result: dict, action: str) -> bool:
     return True
 
 
+SEARCH_OFFSETS = ((18, 0), (-18, 0), (0, 18), (0, -18))
+
+
+def _miss_penalty(result: dict, action: str) -> tuple[float, ...]:
+    """Lower is better: the measured quantity the action's gate reads, never a stale field."""
+    if action == "push":
+        moved = result.get("push_moved_mm")
+        if moved is None:
+            return (float("inf"), float("inf"))
+        return (float(result.get("push_off_mm") or 1e9), -float(moved))
+    near = result.get("contact_mm")
+    return (float(near) if near is not None else float("inf"),)
+
+
 def act_best(lab: LabClient, action: str, u: int, v: int, toward=None) -> dict:
-    """Act, and if it missed, try the four neighbours once and keep the best.
+    """Act, and on a measured miss try the four neighbours and keep the best result.
 
     A 3B reasoner cannot steer pixels from a distance it cannot see changing. The
     geometry can, so the primitive absorbs the local search and reports what it found.
@@ -186,7 +223,7 @@ def act_best(lab: LabClient, action: str, u: int, v: int, toward=None) -> dict:
         first["tried"] = [(0, 0)]
         return first
     best, best_offset, tried = first, (0, 0), [(0, 0)]
-    for du, dv in ((18, 0), (-18, 0), (0, 18), (0, -18)):
+    for du, dv in SEARCH_OFFSETS:
         moved = (int(u + du), int(v + dv))
         if not (0 <= moved[0] < 640 and 0 <= moved[1] < 640):
             continue
@@ -196,7 +233,7 @@ def act_best(lab: LabClient, action: str, u: int, v: int, toward=None) -> dict:
             result["recovered"] = [moved[0], moved[1]]
             result["tried"] = tried
             return result
-        if (result.get("contact_mm") or 1e9) < (best.get("contact_mm") or 1e9):
+        if _miss_penalty(result, action) < _miss_penalty(best, action):
             best, best_offset = result, (du, dv)
     best["tried"] = tried
     best["best_offset"] = list(best_offset)
