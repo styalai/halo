@@ -299,6 +299,7 @@ class Lab:
         self.model_stop = threading.Event()
         self.model_running = False
         self.model_answer = ""
+        self.model_log = ""
         self.model_action: dict | None = None
         self.model_status = "model stopped"
         self.model_task = "grab the red cube"
@@ -1488,6 +1489,7 @@ class Lab:
             "model_running": self.model_running,
             "model_status": self.model_status,
             "model_answer": self.model_answer,
+            "model_log": self.model_log,
             "model_action": self.model_action,
             "model_pixel": (None if not self.model_action
                             else self.model_action.get("object")),
@@ -1626,6 +1628,7 @@ class Lab:
         wanted = str(intent)
         self.model_intent = wanted if wanted in ACTIONS or wanted == "auto" else "auto"
         self.model_answer = ""
+        self.model_log = ""
         self.model_action = None
         self.model_status = "loading model ..."
         self.model_stop = threading.Event()
@@ -1642,7 +1645,13 @@ class Lab:
             self.model_status = "stopping after this decision ..."
 
     def _model_token(self, piece: str) -> None:
+        if not piece:
+            return
+        if not self.model_answer:
+            label = self.model_status or "generation"
+            self.model_log = (self.model_log + f"\n\n--- {label} ---\n")[-200000:]
         self.model_answer = (self.model_answer + piece)[-20000:]
+        self.model_log = (self.model_log + piece)[-200000:]
 
     def cube_pixels(self) -> dict:
         """Where each cube sits in the picture right now, for scoring a pointer offline."""
@@ -1985,10 +1994,11 @@ PAGE = """<!doctype html>
   label.check { display:flex; gap:7px; align-items:center; color:#9aa3b8; margin:6px 0; }
   #modelbuttons, #scenerow { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
   #modelstatus { color:#8fa0bb; min-height:1.5em; margin:5px 0; }
-  #modelanswer { max-height:42vh; min-height:70px; overflow:auto; white-space:pre-wrap;
+  #modelanswer, #modellog { max-height:42vh; min-height:70px; overflow:auto; white-space:pre-wrap;
                  word-break:break-word; margin:6px 0 0; padding:8px;
                  background:#11161d; border:1px solid #232a35; border-radius:8px;
                  color:#b9c7da; font:11px/1.45 ui-monospace, monospace; }
+  #modellog { max-height:55vh; border-color:#2d4a5a; }
 </style>
 <div id="stage"><div id="wrap"><img id="img" alt="scene" src="/frame.png"><div id="marks"></div></div></div>
 <aside>
@@ -2025,6 +2035,8 @@ PAGE = """<!doctype html>
   <div id="modelstatus">model stopped</div>
   <div id="modelpixel" class="k"></div>
   <pre id="modelanswer"></pre>
+  <h1>model log</h1>
+  <pre id="modellog"></pre>
   <h1>scene</h1>
   <div id="scenerow">
     <input id="seed" type="number" step="1" value="2" aria-label="scene seed">
@@ -2108,6 +2120,9 @@ function paint(next) {
   const modelAnswer = document.getElementById('modelanswer');
   modelAnswer.textContent = status.model_answer || '';
   if (status.model_running) modelAnswer.scrollTop = modelAnswer.scrollHeight;
+  const modelLog = document.getElementById('modellog');
+  modelLog.textContent = status.model_log || '';
+  if (status.model_running) modelLog.scrollTop = modelLog.scrollHeight;
   const seed = document.getElementById('seed');
   if (document.activeElement !== seed) seed.value = status.scene_seed;
   document.getElementById('scenestatus').textContent =
