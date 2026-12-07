@@ -1,7 +1,7 @@
-"""A local website for asking the trained pointing adapter where an object is.
+"""A local website for the final SO-101 pointing + contract model.
 
-Upload an image, type a request, and the page draws the returned pixel on the exact
-640 by 640 image the model saw. The model is loaded once on MPS.
+Upload an image, type a request, and the page draws the object pixel from the model's
+JSON action on the exact 640 by 640 image it saw. The model is loaded once on MPS.
 
     ./.venv/bin/python tools/pointing_web.py --port 8093
 """
@@ -21,27 +21,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import numpy as np
 from PIL import Image, ImageOps
 
-from tools.answer_formats import format_for, system_prompt
-from tools.probe_pointing import parse_point
 from vla.policy import VlmPolicy
+from vla.primitives import messages, parse_primitive
 
 SIZE = 640
-POINT_SYSTEM = system_prompt(format_for(5), 0)
 
 
-def ask(image: Image.Image, task: str, system: str):
-    conversation = [
-        {"role": "system", "content": [{"type": "text", "text": system}]},
-        {"role": "user", "content": [
-            {"type": "image"},
-            {"type": "text", "text": "Task: " + task},
-        ]},
-    ]
+def ask(image: Image.Image, task: str):
+    # The uploaded-image page has no live arm state; the contract prompt still carries
+    # a state line, so pass a neutral one rather than dropping the trained format.
+    conversation = messages(
+        task, np.zeros(5, dtype=float), 0.0, 0.0,
+        "website: uploaded image", think=False,
+    )
     with LOCK:
         answer = POLICY([image], conversation)
-    return parse_point(answer), answer
+    parsed = parse_primitive(answer)
+    if not parsed.usable:
+        raise ValueError("the model did not return a usable action: "
+                         + (parsed.error or answer.strip()[:200]))
+    return parsed.primitive, answer
 
 
 PAGE = """<!doctype html>
@@ -75,8 +77,8 @@ PAGE = """<!doctype html>
  .row b { color:#d8dee9; font-weight:500; }
 </style>
 <header>
- <h1>visual pointing</h1>
- <p>Upload an image and ask for an object. The red circle is the exact pixel returned by the trained adapter.</p>
+ <h1>SO-101 pointing + contract</h1>
+ <p>Upload an image and ask for an action. The red circle is the object pixel from the final model's JSON answer.</p>
 </header>
 <main>
  <div id="wrap"><img id="preview" alt=""><span id="dot"></span></div>
@@ -84,9 +86,9 @@ PAGE = """<!doctype html>
   <label>image</label>
   <input id="file" type="file" accept="image/*">
   <button id="armframe">use current arm camera</button>
-  <label>what should the model point to?</label>
-  <input id="task" type="text" value="point to the red cube">
-  <button id="go">point</button>
+  <label>what should the robot do?</label>
+  <input id="task" type="text" value="grab the red cube">
+  <button id="go">ask</button>
   <div id="status" class="row"></div>
   <div id="coords" class="row"></div>
   <div id="answer"></div>
@@ -150,7 +152,8 @@ button.onclick = async () => {
     dot.style.top = (100 * data.point[1] / 640) + '%';
     dot.style.display = 'block';
     status.textContent = 'done in ' + data.seconds.toFixed(1) + ' s';
-    coords.textContent = 'pixel [' + data.point[0] + ', ' + data.point[1] + ']';
+    coords.textContent = data.action + ' [' + data.point[0] + ', ' + data.point[1] + ']'
+      + (data.toward ? ' → [' + data.toward[0] + ', ' + data.toward[1] + ']' : '');
     answer.textContent = data.answer;
   } catch (error) {
     status.textContent = 'error';
@@ -210,13 +213,15 @@ class Handler(BaseHTTPRequestHandler):
             image = ImageOps.pad(image, (SIZE, SIZE), color=(0, 0, 0))
             task = body.get("task", "point to the object")
             started = time.perf_counter()
-            point, answer = ask(image, task, POINT_SYSTEM)
-            if point is None:
-                raise ValueError("the model did not return a point: " + answer.strip()[:200])
+            primitive, answer = ask(image, task)
             buffer = BytesIO()
             image.save(buffer, "JPEG", quality=90)
             payload = {
-                "point": [int(round(point[0])), int(round(point[1]))],
+                "point": [int(round(primitive.object[0])), int(round(primitive.object[1]))],
+                "action": primitive.action,
+                "toward": (None if primitive.toward is None
+                           else [int(round(primitive.toward[0])),
+                                 int(round(primitive.toward[1]))]),
                 "answer": answer.strip(),
                 "seconds": time.perf_counter() - started,
                 "image": "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode(),
@@ -229,14 +234,14 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8093)
-    parser.add_argument("--adapter", default="styal/visual-pointing-lora-mix")
+    parser.add_argument("--adapter", default="styal/pointing-halo-contract-merged")
     parser.add_argument("--lab", default="http://127.0.0.1:8092")
     args = parser.parse_args()
     global POLICY, LAB_URL
     LAB_URL = args.lab.rstrip("/")
     print(f"loading {args.adapter} ...", flush=True)
     started = time.perf_counter()
-    POLICY = VlmPolicy(args.adapter, max_new_tokens=64, dtype="bfloat16")
+    POLICY = VlmPolicy(args.adapter, max_new_tokens=160, dtype="bfloat16")
     POLICY.processor.image_processor.size = {"longest_edge": SIZE}
     print(f"loaded in {time.perf_counter() - started:.1f} s", flush=True)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)

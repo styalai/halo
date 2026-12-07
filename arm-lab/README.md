@@ -208,10 +208,11 @@ a red dot on the labelled point, plus the integer target and metadata. The sampl
 inspection only; it does not run the model.
 
 The full dataset is private at
-[huggingface.co/datasets/styal/visual-pointing](https://huggingface.co/datasets/styal/visual-pointing):
-300 scenes, 966 rows, split by scene seed into 772 train and 194 validation rows. Build it
-with `tools/build_visual_pointing.py`. The v2 and crop datasets and both adapters are
-private too; they must be made public for the final submission.
+[huggingface.co/datasets/styal/pointing-merged](https://huggingface.co/datasets/styal/pointing-merged):
+17,404 mix training rows and 4,364 mix validation rows, plus the edge scenes. Build it
+with `tools/build_merged_pointing.py`. The contract rows are in
+`styal/pointing-contract-pointing`. The final model is private and must be made public for
+the final submission.
 
 A local pointing website loads the adapter, accepts an uploaded image, and can fetch the
 current arm camera from the running lab:
@@ -222,17 +223,16 @@ current arm camera from the running lab:
 open http://127.0.0.1:8093
 ```
 
-Press **use current arm camera**, type the request, and press **point**. The page shows
-the exact 640 by 640 image the model saw, the returned pixel and the model's JSON. The
-site uses the mix adapter and asks for the `col`/`row` pair, the shape that scored best on
-full frames; the crop controls are removed.
+Press **use current arm camera**, type the request, and press **ask**. The page shows the
+exact 640 by 640 image the model saw, the returned action and pixel, and the model's JSON.
+The site now loads the final merged contract model
+`styal/pointing-halo-contract-merged`, not the old mix adapter. It reads one
+`{"action": ..., "object": [u, v]}` answer and draws the object pixel.
 
-A LoRA adapter is public at
-[huggingface.co/styal/visual-pointing-lora](https://huggingface.co/styal/visual-pointing-lora).
-It trains both the Pixtral vision attention and the language layers, keeps the best
-checkpoint by held-out pixel distance, and records the baseline and final metrics.
-On 24 held-out rows, mean distance fell from 140.9 px to 24.25 px; the median is 22.4 px
-and the 90th percentile is 40.7 px.
+The pointing stage is `styal/pointing-halo-sft-v3exact`, a LoRA adapter trained with the
+v3-matched Halo recipe on 17,404 rows. On 120 held-out full frames its mean pixel error is
+14.6 px, median 11.4 px and p90 29.2 px. The final merged model scores 15.9 px mean on the
+same frames.
 
 The crop probe on 16 held-out rows found full-image error at 19.05 px, a 240 px oracle
 crop at 30.19 px and a 320 px oracle crop at 40.42 px. Cropping without training on crops
