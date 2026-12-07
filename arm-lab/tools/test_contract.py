@@ -130,7 +130,8 @@ def summarise(rows: list[dict]) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trials", type=int, default=12)
+    parser.add_argument("--trials", type=int, default=24,
+                        help="Number of tasks; the default runs the full 24-task contract.")
     parser.add_argument("--kind", choices=("all", "push"), default="all",
                         help="all: touch, pick and go; push: the four directions only")
     parser.add_argument("--lab", default="http://127.0.0.1:8092")
