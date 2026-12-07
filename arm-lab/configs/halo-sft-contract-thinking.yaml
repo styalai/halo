@@ -1,0 +1,61 @@
+# SFT — stage 2 on the 500-row thinking contract set, from the pointing model.
+#
+# The pointing adapter is merged into Ministral 3B first:
+#   python /workspace/scripts/after_training/merge_peft_adapters.py \
+#       --adapter_dir styal/pointing-halo-sft-v3exact --output_dir /tmp/merged
+#
+# Then this config trains on styal/pointing-contract-thinking, mounted at /data.
+# 444 train rows at batch 8 is 56 steps an epoch; three epochs is 168 steps.
+#
+#   cd /data && halo launch sft /workspace/arm-lab/configs/halo-sft-contract-thinking.yaml \
+#       -- --model_name_or_path=/tmp/merged --max_steps=168 \
+#          --push_to_hub=true --hub_model_id=styal/pointing-halo-contract-thinking
+
+# --- Model ---
+model_name_or_path: /tmp/merged
+use_liger_kernel: false
+
+# --- Dataset ---
+dataset: /data/halo/train.jsonl
+conversation_field: messages
+test_size: null
+
+# --- LoRA ---
+use_peft: true
+lora_r: 8
+lora_alpha: 16
+lora_dropout: 0.05
+lora_target_modules: '.*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj)))'
+
+# --- Training ---
+per_device_train_batch_size: 8
+per_device_eval_batch_size: 2
+gradient_accumulation_steps: 1
+num_train_epochs: 3.0
+gradient_checkpointing: false
+learning_rate: 5.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Sequence length and packing ---
+max_length: 2048
+packing: false
+
+# --- Output ---
+output_dir: /outputs/sft-contract-thinking
+eval_strategy: "no"
+save_strategy: "steps"
+save_steps: 56
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 5
+logging_first_step: true
+report_to: none
+
+# --- Data loading ---
+dataloader_num_workers: 2
+
+# --- Chat template ---
+assistant_message_template: "[/INST]"
