@@ -107,6 +107,15 @@ GRASP_OFFSETS = (
 )
 GRASP_OPEN = 0.75   # jaws about 41 mm apart: room for a 30 mm cube
 
+# The non-moving jaw's tip, measured in MuJoCo from fixed_jaw_sph_tip1. It does not
+# change with the opening: this is the point the pointing model is asking for.
+FIXED_TIP_OFFSET = np.array([0.0002, 0.0002, 0.0515], dtype=np.float64)
+
+
+def fixed_tip_offset() -> np.ndarray:
+    """Tool-frame vector from the tool centre to the fixed jaw tip."""
+    return FIXED_TIP_OFFSET.copy()
+
 
 def grasp_offset(grip: float) -> np.ndarray:
     """Tool-frame vector from the tool centre to the point between the fingers."""

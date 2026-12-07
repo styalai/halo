@@ -41,7 +41,7 @@ from mj.armlock import ArmBusy, claim
 from mj.props import park
 from mj.scene import GRIPPER_OPEN, GRIPPER_SHUT, Scene
 from robot.kinematics import forward, reach, ready_q, solve, tcp_pose
-from robot.model import arm_state, grasp_offset
+from robot.model import arm_state, fixed_tip_offset, grasp_offset
 from tools.answer_formats import format_for, parse, system_prompt
 from vla import calib
 from vla.primitives import ACTIONS, intent_of, messages, parse_primitive, Primitive
@@ -472,6 +472,24 @@ class Lab:
                                    roll=0.0)
         return solution.q, fraction
 
+    def solve_fixed(self, point: np.ndarray, seed=None):
+        """Joint pose that puts the non-moving jaw tip on `point`."""
+        offset = fixed_tip_offset()
+        seed = self.q[:5] if seed is None else seed
+        solution, fraction = reach(self.arm, seed, np.asarray(point, dtype=float) - offset,
+                                   roll=0.0)
+        _, rotation = tcp_pose(self.arm, solution.q[:5])
+        solution, fraction = reach(self.arm, solution.q,
+                                   np.asarray(point, dtype=float) - rotation @ offset,
+                                   roll=0.0)
+        return solution.q, fraction
+
+    def fixed_tip(self, joints=None) -> np.ndarray:
+        """World position of the non-moving jaw tip."""
+        q = self.q if joints is None else np.asarray(joints, dtype=float)
+        tool, rotation = tcp_pose(self.arm, q[:5])
+        return tool + rotation @ fixed_tip_offset()
+
     def box_region(self):
         """(centre, half-size, rim height) of the container on the bench, or None."""
         body = self.scene._body("box")
@@ -874,7 +892,7 @@ class Lab:
         # 1. the pick: shut once the arm has arrived, or say how far short it stopped
         if self.pick_pending and at_target and not self.queue:
             self.pick_pending = False
-            low = float(self.tip(grip=GRASP_GRIP)[2])
+            low = float(self.fixed_tip()[2])
             short = low - float(self.pick_height)
             if short > 0.015:
                 self.close_then = []
@@ -924,7 +942,7 @@ class Lab:
             # Contact happened if the rendered fingertip reached the cube's original
             # position. Measuring only after the command scores a cube the arm already
             # pushed away, not the touch itself.
-            where = self.tip(self.aim_used, joints=self.scene.joints()[:5])
+            where = self.fixed_tip(joints=self.scene.joints()[:5])
             distance = float(np.linalg.norm(where - self.carry["point"]))
             self.carry["closest"] = min(float(self.carry["closest"]), distance)
             self.carry["samples"] = int(self.carry.get("samples", 0)) + 1
@@ -945,7 +963,7 @@ class Lab:
         if self.trace is None:
             return
         joints = ([self.target_q] if self.target_q is not None else []) + list(self.queue)
-        self.trace["planned"] = [[round(float(x), 4) for x in self.tip(0.0, j)]
+        self.trace["planned"] = [[round(float(x), 4) for x in self.fixed_tip(j)]
                                  for j in joints]
 
     def _trace_sample(self, frame=None) -> None:
@@ -956,7 +974,7 @@ class Lab:
             return
         if len(self.trace["path"]) >= TRACE_MAX:
             return
-        self.trace["path"].append([round(float(x), 4) for x in self.tip(0.0)])
+        self.trace["path"].append([round(float(x), 4) for x in self.fixed_tip()])
         self.trace["grips"].append(round(float(self.grip), 2))
         if frame is not None and self.trace["ticks"] % 15 == 0:
             if len(self.trace["frames"]) < 40:      # keep a spread across the command
@@ -1023,7 +1041,7 @@ class Lab:
                  if name.endswith("_cube")}
         if not cubes:
             return
-        here = self.tip(grip=GRASP_GRIP)
+        here = self.fixed_tip()
         name = min(cubes, key=lambda key: np.linalg.norm(here - cubes[key]))
         self.contact_mm = 1e3 * float(np.linalg.norm(here - cubes[name]))
         self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
@@ -1050,7 +1068,7 @@ class Lab:
         if now is not None:
             now = np.asarray(now, dtype=float)
             if self.contact_mm is None:
-                self.contact_mm = 1e3 * float(np.linalg.norm(self.tip() - now))
+                self.contact_mm = 1e3 * float(np.linalg.norm(self.fixed_tip() - now))
             # score at the point that was aimed: for a grab that is the opening the pads
             # straddled the cube with, not the shut point, which the gripper's geometry
             # moves two centimetres to the side as the jaws close
@@ -1060,7 +1078,7 @@ class Lab:
                 meant = float(self.aim_used)
             # score where the command was aimed, not where the joints happen to be when
             # the score runs: the tip is still converging for a few frames
-            where = self.tip(meant, joints=self.final_joints)
+            where = self.fixed_tip(joints=self.final_joints)
             closest = float(self.carry.get("closest", float("inf")))
             if self.carry.get("kind") == "touch" and not np.isfinite(closest):
                 closest = float(np.linalg.norm(where - self.carry["point"]))
@@ -1353,26 +1371,41 @@ class Lab:
         # answers about a slightly different pose: can_reach said yes at a height the
         # final solve then missed by 34 mm
         heights = (HEIGHTS[action], 0.055, 0.032, BENCH_Z + 0.004)
-        # which point between the fingers to aim depends on what the arm can reach: the
-        # open one hangs 5 cm to the side and is out of reach close to the base, where the
-        # shut one, on the tool axis, is not
-        aim_action = GRASP_GRIP if action == "pick" else 0.0
-        self.aim_used = aim_action
-        for height in heights:
-            target[2] = height
-            # Aim at the point the action will actually end on. Searching the shut point
-            # for a touch or go put that point on the cube while the jaws stayed open,
-            # leaving the visible fingertips 3 cm high.
-            solution = self.best_tip(target, aim_action, [self.q[:5], ready_q(self.arm)])
-            residual = float(np.linalg.norm(self.tip(aim_action, solution) - target))
-            if residual < 0.005:
-                break
+        if action in ("touch", "pick", "go"):
+            final_q, best_res = None, float("inf")
+            for height in heights:
+                target[2] = height
+                solution, _ = self.solve_fixed(target, seed=self.q[:5])
+                residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
+                if residual < best_res:
+                    final_q, best_res = np.asarray(solution, dtype=float), residual
+                if residual < 0.005:
+                    break
+            if best_res > 0.015:
+                self.warn = True
+                self.message = (f"{action}: the fixed jaw tip is {1000 * best_res:.0f} mm "
+                                f"short of that point — out of reach, not moving")
+                return
+            # Plan the climb on the midpoint pose the arm can reach, then hand the final
+            # pose to the fixed jaw tip. The final pose is exactly the fixed-tip solve.
+            self.move_tip(self.tip(0.0, final_q), grip=0.0, aim=0.0)
+            self.queue[-1] = final_q
+            self.final_joints = final_q
+            self.aim_mm = 1e3 * best_res
+            self.aim_used = 0.0
+        else:
+            aim_action = 0.0
+            self.aim_used = aim_action
+            for height in heights:
+                target[2] = height
+                solution = self.best_tip(target, aim_action, [self.q[:5], ready_q(self.arm)])
+                if float(np.linalg.norm(self.tip(aim_action, solution) - target)) < 0.005:
+                    break
         self.target_world = target.copy()
         self._trace_start(action, u, v)
         if action == "touch":
             # the competition's judge is contact within 28 mm, and contact is the one
             # thing this gripper does reliably: no closing, no lift
-            self.move_tip(target, grip=0.0, aim=aim_action)
             cubes = {name: np.asarray(point, dtype=float)
                      for name, point in self.scene.state().cubes.items()
                      if name.endswith("_cube")}
@@ -1386,21 +1419,7 @@ class Lab:
             self.message = "touch: down onto it"
             return
         if action == "pick":
-            # the pads have to straddle the cube, not hover over it: the grasp point moves
-            # 4 cm down and 5 cm sideways as the jaws shut, so aiming the shut point with
-            # the jaws wide open sweeps them down onto the cube's top face
-            grab = target.copy()
-            grab[2] = max(Z_FLOOR, grab[2] - PAD_DROP)
-            # shift the aim toward the fixed jaw, in the tool's own frame, where the
-            # offset was measured: the fixed pad has to reach the far side of the cube
-            probe, _ = self.solve_tip(grab, aim=GRASP_GRIP)
-            _, rotation = tcp_pose(self.arm, np.asarray(probe)[:5])
-            grab = grab + rotation @ np.array([PAD_SHIFT, 0.0, 0.0])
-            self.move_tip(grab, grip=GRASP_GRIP, aim=GRASP_GRIP)   # pads either side
-            # shut on the way down, not after arriving: the pads travel 4 cm down and
-            # 5 cm in as they close, so closing early lets them come down either side of
-            # the cube instead of landing on its top face
-            self.pick_height = float(grab[2])
+            self.pick_height = float(target[2])
             self.pick_pending = True      # shut when the arm arrives, not before
             self.close_at = None
             self.close_then = []          # it grabs and reports; it does not lift
@@ -1408,7 +1427,7 @@ class Lab:
                      for name, point in self.scene.state().cubes.items()
                      if name.endswith("_cube")}
             if cubes:
-                here = self.tip(grip=GRASP_GRIP, joints=self.target_q)
+                here = self.fixed_tip(self.target_q)
                 name = min(cubes, key=lambda key: np.linalg.norm(here - cubes[key]))
                 self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
                               "ready": True}
@@ -1424,11 +1443,10 @@ class Lab:
             self.move_tip(target, grip=0.0, aim=0.0)
             self.message = (f"place at {np.round(target, 3)} m, jaws opening")
             return
-        self.move_tip(target, grip=0.0, aim=aim_action)
         if self.aim_mm > 15.0:
             self.warn = True
         self.message = (f"{action} over {np.round(point, 3)} m at z {target[2]:.3f}, "
-                        f"jaws {self.aim_mm:.0f} mm off {self.reach_note}"
+                        f"fixed jaw {self.aim_mm:.0f} mm off {self.reach_note}"
                         + (" — at the edge of the arm's reach" if self.aim_mm > 15.0 else ""))
 
     def solve(self) -> None:
@@ -1883,7 +1901,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8092)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=2)
     args = parser.parse_args()
 
     try:
