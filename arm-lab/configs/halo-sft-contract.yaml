@@ -18,8 +18,7 @@
 # checkpoint and publish the standalone model as styal/pointing-halo-contract-merged;
 # loading the adapter directly on the stock base would drop the pointing stage.
 #
-# On the fixed-seed 12-task bench, with the high approach and measured one-ring
-# correction: 12/12 answers usable, 8/12 passed (go 3/3, touch 2/3, pick 1/3, push 2/3).
+# Full fixed-seed 24-task contract: 24/24 answers usable, 14/24 passed (58.3%).
 
 # --- Model ---
 model_name_or_path: /tmp/merged
