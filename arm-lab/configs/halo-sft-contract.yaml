@@ -1,0 +1,63 @@
+# SFT — stage 2 of the pointing work: the contract, on top of the pointing adapter.
+#
+# Halo cannot start from an adapter, so the pointing stage is merged into the base first
+# (scripts/after_training/merge_peft_adapters.py) and this run starts from that checkpoint,
+# passed as --model_name_or_path=.
+#
+# The dataset is `styal/pointing-contract-pointing`, mounted at /data. Its `halo/` split
+# carries the conversation alone: Halo reads an `image` column as a second image source and
+# expands the pixels twice. 645 rows at batch 8 is 79 steps an epoch.
+#
+#   cd /data && halo launch sft /cfg/halo-sft-contract.yaml \
+#       -- --model_name_or_path=/tmp/merged --max_steps=237 \
+#          --push_to_hub=true --hub_model_id=styal/pointing-halo-contract
+
+# --- Model ---
+model_name_or_path: /tmp/merged
+use_liger_kernel: false
+
+# --- Dataset ---
+dataset: /data/halo/train.jsonl
+conversation_field: messages
+test_size: 0.02
+
+# --- LoRA ---
+use_peft: true
+lora_r: 8
+lora_alpha: 16
+lora_dropout: 0.05
+# The same target set as the pointing stage, so the two runs differ only in data.
+lora_target_modules: '.*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj)))'
+
+# --- Training ---
+per_device_train_batch_size: 8
+per_device_eval_batch_size: 2
+gradient_accumulation_steps: 1
+num_train_epochs: 3.0
+gradient_checkpointing: false
+learning_rate: 5.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Sequence length and packing ---
+max_length: 2048
+packing: false
+
+# --- Output ---
+output_dir: /outputs/sft-contract
+eval_strategy: "no"
+save_strategy: "steps"
+save_steps: 79
+save_total_limit: 4
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 5
+logging_first_step: true
+report_to: none
+
+# --- Data loading ---
+dataloader_num_workers: 2
+
+# --- Chat template ---
+assistant_message_template: "[/INST]"

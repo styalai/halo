@@ -41,11 +41,23 @@ SIZE = 640
 SITE_SYSTEM = system_prompt(format_for(5), 0)
 
 
-def load_rows(root: Path, scan: int) -> list[dict]:
+def load_rows(root: Path, scan: int, distinct: bool = False) -> list[dict]:
+    """``distinct`` keeps one row per frame: the split asks about a dozen features per image,
+    so a plain slice measures a handful of scenes and reports it as a large sample."""
     rows = [json.loads(line) for line in
             (root / "validation.jsonl").read_text().splitlines()]
     full = [row for row in rows if row.get("point") is not None and not row.get("crop_size")]
-    return full[:scan]
+    if not distinct:
+        return full[:scan]
+    seen, picked = set(), []
+    for row in full:
+        if row["image"] in seen:
+            continue
+        seen.add(row["image"])
+        picked.append(row)
+        if len(picked) == scan:
+            break
+    return picked
 
 
 def conversation(instruction: str) -> list[dict]:
@@ -175,6 +187,8 @@ def main() -> None:
     parser.add_argument("--adapter", default="styal/visual-pointing-lora-v3")
     parser.add_argument("--rows", default=str(ROOT))
     parser.add_argument("--scan", type=int, default=24)
+    parser.add_argument("--distinct", action="store_true",
+                        help="one row per frame, so the mean is over scenes and not over questions")
     parser.add_argument("--show", type=int, default=6)
     parser.add_argument("--out", default=str(OUT))
     parser.add_argument("--device", default=None)
@@ -185,7 +199,7 @@ def main() -> None:
         import torch
 
         device = "cuda" if torch.cuda.is_available() else "mps"
-    rows = load_rows(root, args.scan)
+    rows = load_rows(root, args.scan, args.distinct)
     print(f"{len(rows)} full held-out rows on {device}", flush=True)
     policy = VlmPolicy(args.adapter, device=device, max_new_tokens=160)
     results = score(policy, rows, root)

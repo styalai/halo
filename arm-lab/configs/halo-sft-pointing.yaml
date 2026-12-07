@@ -1,0 +1,64 @@
+# SFT — Ministral 3 3B pointing, LoRA on v3's target set.
+#
+# The dataset is `styal/pointing-merged`, mounted at /data and self-contained: the rows
+# carry a `messages` column and the images sit beside it under `images/`, so this file
+# runs wherever that repository is mounted. One epoch is 2,248 steps at batch 8.
+#
+# Launch (the image carries Halo and its entry points; `cd /data` first, the image paths
+# in the rows are relative):
+#   cd /data && halo launch sft /cfg/halo-sft-pointing.yaml -- --max_steps=2248 \
+#       --push_to_hub=true --hub_model_id=styal/pointing-halo-sft
+
+# --- Model ---
+model_name_or_path: mistralai/Ministral-3-3B-Reasoning-2512
+use_liger_kernel: false               # no applier for this class; on, the run only warns
+
+# --- Dataset ---
+dataset: /data/halo/train.jsonl
+conversation_field: messages
+test_size: 0.02
+
+# --- LoRA ---
+use_peft: true
+lora_r: 8
+lora_alpha: 16
+lora_dropout: 0.05
+# v3's target set: the vision tower's attention and the language projections, without the
+# tower's feed-forward, which is what overfits 16 k samples at this rank.
+lora_target_modules: '.*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj)))'
+
+# --- Training ---
+per_device_train_batch_size: 8
+per_device_eval_batch_size: 2
+gradient_accumulation_steps: 1
+num_train_epochs: 1.0
+gradient_checkpointing: false    # 96 GB holds a 3B + LoRA at batch 8 without it,
+                                 # and recomputing the tower is most of the step time
+learning_rate: 5.0e-05       # the rate v3 trained at, with the same target set
+lr_scheduler_type: cosine
+warmup_steps: 20
+
+# --- Sequence length and packing ---
+max_length: 1024
+packing: false                        # images cannot be packed
+
+# --- Output ---
+output_dir: /outputs/sft-pointing
+eval_strategy: "no"
+save_strategy: "steps"        # one epoch is 2,248 steps at batch 8
+save_steps: 2248
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 5
+logging_first_step: true
+report_to: none
+
+# --- Data loading ---
+dataloader_num_workers: 2
+
+# --- Chat template ---
+# Ministral renders `<s>[SYSTEM_PROMPT]…[/SYSTEM_PROMPT][INST]task[/INST]answer</s>`, so
+# `[/INST]` immediately precedes the assistant content and marks the supervised span.
+assistant_message_template: "[/INST]"
