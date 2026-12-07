@@ -546,6 +546,8 @@ class Lab:
         self.push_left = None
         self.target = None
         self.final_joints = None
+        self._stall_actual = None
+        self._stall_since = None
         self.place(ready_q(self.arm), 0.0)
         self.message = "scene reset"
 
@@ -714,7 +716,10 @@ class Lab:
                 here = back
             over_here = self.highest_tip(float(here[0]), float(here[1]), plan_grip)
             over_there = self.highest_tip(float(point[0]), float(point[1]), plan_grip)
-            across_at = min(over_here, over_there)
+            # Cross at the higher endpoint. Taking the lower one descended to bench
+            # height before the x/y move finished, and the shoulder then dragged on the
+            # table and stopped at its physical limit.
+            across_at = max(over_here, over_there)
             # never plan a climb to a height the arm is already above
             over_here = max(over_here, float(here[2]))
             up_top = np.array([here[0], here[1], over_here])
@@ -790,8 +795,25 @@ class Lab:
                         and not touch_pending
                         and (self.target_q is None
                              or float(np.abs(self.target_q - self.q).max()) < tolerance))
-        if not measured or not command_done:
-            return command_done
+        if not command_done:
+            return False
+        if not measured:
+            # Control still has to wait for the arm, not only its target: a low crossing
+            # could report done with the measured joints 0.3 rad behind, stopped on the
+            # bench. A pressed touch may not close the last few hundredths, so a measured
+            # stall also ends the command: score where the arm actually stopped.
+            actual = self.scene.joints()
+            if (float(np.abs(actual[:5] - self.q).max()) < 0.18
+                    and abs(self.measured_grip() - self.grip) < 0.20):
+                self._stall_since = None
+                return True
+            now = time.perf_counter()
+            last = getattr(self, "_stall_actual", None)
+            if last is None or float(np.abs(actual[:5] - last).max()) > 0.005:
+                self._stall_actual = actual[:5].copy()
+                self._stall_since = now
+                return False
+            return now - getattr(self, "_stall_since", now) > 3.0
         actual = self.scene.joints()
         return (float(np.abs(actual[:5] - self.q).max()) < 0.025
                 and abs(self.measured_grip() - self.grip) < 0.08)
@@ -1333,17 +1355,13 @@ class Lab:
         self.aim_used = aim_action
         for height in heights:
             target[2] = height
-            best = None
-            for aim in ((aim_action,) if action == "pick" else (0.0, 1.0)):
-                solution = self.best_tip(target, aim, [self.q[:5]])
-                residual = float(np.linalg.norm(self.tip(aim, solution) - target))
-                if best is None or residual < best[0]:
-                    best = (residual, aim)
-            if best is not None:
-                aim_action = best[1]
-                self.aim_used = aim_action
-                if best[0] < 0.005:
-                    break
+            # Aim at the point the action will actually end on. Searching the shut point
+            # for a touch or go put that point on the cube while the jaws stayed open,
+            # leaving the visible fingertips 3 cm high.
+            solution = self.best_tip(target, aim_action, [self.q[:5], ready_q(self.arm)])
+            residual = float(np.linalg.norm(self.tip(aim_action, solution) - target))
+            if residual < 0.005:
+                break
         self.target_world = target.copy()
         self._trace_start(action, u, v)
         if action == "touch":
