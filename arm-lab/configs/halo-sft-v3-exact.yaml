@@ -1,0 +1,81 @@
+# SFT — Ministral 3 3B pointing, the v3 recipe run through Halo.
+#
+# This is a recipe-reproduction config, not a tuning config. It trains the same 17,404
+# rows as `tools/train_visual_pointing.py --dataset styal/visual-pointing-v3-mix`,
+# descriptions included, at the same two learning rates, with a constant schedule,
+# stock AdamW, weight decay 0.01, and the same attention backend.
+#
+# It is not bitwise-identical: v3's loop read its rows sequentially and fixed no adapter
+# seed, while Halo shuffles the epoch. The dataset, objective and update rule match.
+#
+# v3 selected its uploaded adapter at step 1,744 by its 16-row validation probe, so the
+# command below stops there. One epoch is 2,176 steps at batch 8.
+#
+# Measured on the 120 distinct held-out full frames, this adapter scores mean 14.6 px,
+# median 11.4 px and p90 29.2 px; the v3 adapter scores mean 20.4 px and p90 32.3 px.
+# Two scoring runs of this adapter returned the same three numbers.
+#
+# Launch from a checkout mounted at /workspace, with `styal/pointing-merged` at /data:
+#   cd /data && halo launch sft /workspace/arm-lab/configs/halo-sft-v3-exact.yaml -- \
+#       --max_steps=1744 --push_to_hub=true \
+#       --hub_model_id=styal/pointing-halo-sft-v3exact --report_to=none
+
+# --- Model ---
+model_name_or_path: mistralai/Ministral-3-3B-Reasoning-2512
+attn_implementation: sdpa             # v3 let Transformers pick its default, SDPA
+use_liger_kernel: false
+
+# --- Dataset ---
+dataset: /data/halo/train-mix.jsonl   # v3's split exactly: 17,404 rows, descriptions included
+conversation_field: messages
+test_size: null                       # v3 trained every row; a 2% holdout changes the recipe
+
+# --- LoRA ---
+use_peft: true
+lora_r: 8
+lora_alpha: 16
+lora_dropout: 0.05
+lora_target_modules: '.*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj)))'
+
+# --- Training ---
+per_device_train_batch_size: 8
+per_device_eval_batch_size: 2
+gradient_accumulation_steps: 1
+num_train_epochs: 1.0
+gradient_checkpointing: false
+learning_rate: 5.0e-05
+vision_lr: 1.0e-05
+lr_scheduler_type: constant           # v3 never decayed its rates
+warmup_steps: 0
+weight_decay: 0.01                    # torch.optim.AdamW's default in v3
+optim: adamw_torch                    # not Halo's stochastic-rounding AdamWBF16
+bf16_optimizer: false
+adam_beta1: 0.9
+adam_beta2: 0.999
+adam_epsilon: 1.0e-08
+max_grad_norm: 1.0
+seed: 42
+
+# --- Sequence length and packing ---
+max_length: 1024
+packing: false
+
+# --- Output ---
+output_dir: /outputs/sft-v3-exact
+eval_strategy: "no"
+save_strategy: "steps"
+save_steps: 1744
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 5
+logging_first_step: true
+report_to: none
+
+# --- Data loading ---
+dataloader_num_workers: 2
+
+# --- Chat template ---
+assistant_message_template: "[/INST]"
+train_on_assistant_marker: false      # v3 masks its whole prompt, the marker included

@@ -87,3 +87,46 @@ def build_tensor_type_grouped_optimizer(
                 f"{'fused' if fused else 'single-tensor'}"
             )
     return optimizer
+
+
+VISION_TOWER_MARKER = "vision_tower"
+
+
+def regroup_vision_lr(
+    optimizer,
+    named_parameters: Iterable[tuple[str, Parameter]],
+    vision_lr: float,
+    *,
+    marker: str = VISION_TOWER_MARKER,
+) -> int:
+    """Move every parameter under the vision tower into its own copy of its group, at ``vision_lr``.
+
+    A VLM adapter wants its tower adapted more gently than its language layers. Given one rate for both, the tower's
+    much larger gradient mass takes the larger share of every globally clipped step, and the language layers train
+    slower than the same run with two rates would. Returns how many parameters moved, so a caller can refuse a rate
+    that matched nothing.
+    """
+    names = {id(param): name for name, param in named_parameters}
+    regrouped: list[dict[str, Any]] = []
+    moved = 0
+    for group in optimizer.param_groups:
+        tower, rest = [], []
+        for param in group["params"]:
+            (tower if marker in names.get(id(param), "") else rest).append(param)
+        if tower:
+            moved += len(tower)
+            split = {**group, "params": tower, "lr": float(vision_lr)}
+            # SR optimizers key noise by the group's names, and a copy without its share of them loses that.
+            if "param_names" in group:
+                split["param_names"] = [name for name in group["param_names"] if marker in name]
+            regrouped.append(split)
+        if rest:
+            kept = {**group, "params": rest}
+            if "param_names" in group:
+                kept["param_names"] = [name for name in group["param_names"] if marker not in name]
+            regrouped.append(kept)
+    if moved:
+        optimizer.param_groups = regrouped
+        if is_global_main_process():
+            logger.info(f"  Vision tower parameters train at lr={vision_lr:.2e}, the rest at the run's rate")
+    return moved

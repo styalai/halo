@@ -12,7 +12,7 @@ from halo.data.collators.padded import (
     DataCollatorForCompletionOnlyLM,
     DataCollatorForLanguageModelingWithVarlen,
 )
-from halo.data.completion_spans import PACKED_SPAN_POLICY, PADDED_SPAN_POLICY, reject_untrainable_text_completions
+from halo.data.completion_spans import completion_span_policy, reject_untrainable_text_completions
 from halo.data.turn_markers import resolve_eos_token_ids
 from halo.models.attention.selection import effective_attn_implementation, is_flash_attn_implementation
 from halo.models.segment_markers import segment_markers_for
@@ -31,6 +31,7 @@ def select_data_collator(
     pad_to_multiple_of: int | None = None,
     use_context_parallel: bool = False,
     train_on_last_assistant_only: bool = False,
+    train_on_assistant_marker: bool = True,
     model_config=None,
     generation_config=None,
     per_device_train_batch_size: int = 1,
@@ -61,19 +62,23 @@ def select_data_collator(
         per_device_eval_batch_size=per_device_eval_batch_size,
         pad_to_multiple_of=pad_to_multiple_of,
     )
+    if not train_on_assistant_marker and not train_on_completions_only:
+        raise ValueError("train_on_assistant_marker=False requires train_on_completions_only=True")
     markers = segment_markers_for(model_config)
+    span_policy = completion_span_policy(train_on_assistant_marker, packed=packing or padding_free)
     completion_kwargs = {
         "response_prompt_template": assistant_message_template,
         "tokenizer": tokenizer,
         "train_on_last_assistant_only": train_on_last_assistant_only,
         "eos_token_ids": resolve_eos_token_ids(tokenizer, model_config, generation_config),
+        "span_policy": span_policy,
     }
     if train_on_completions_only:
         reject_untrainable_text_completions(
             tokenizer,
             assistant_message_template,
             completion_kwargs["eos_token_ids"],
-            PACKED_SPAN_POLICY if packing or padding_free else PADDED_SPAN_POLICY,
+            span_policy,
             "select_data_collator",
         )
     last_only = ", last-only" if train_on_last_assistant_only else ""

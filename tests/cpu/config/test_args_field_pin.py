@@ -167,6 +167,7 @@ _EXPECTED = {
         "mtp_train_scope": "'joint'",
         "num_eval_examples": "50",
         "system_prompt": "None",
+        "train_on_assistant_marker": "True",
         "train_on_completions_only": "True",
         "train_on_last_assistant_only": "False",
         "tree_full_attention": "None",
@@ -209,6 +210,7 @@ _EXPECTED = {
         "sdpg_loss": "'reverse_kl'",
         "sdpg_temperature": "1.0",
         "system_prompt": "None",
+        "train_on_assistant_marker": "True",
         "train_on_completions_only": "True",
         "use_chunked_distillation_loss": "False",
     },
@@ -224,6 +226,7 @@ _EXPECTED = {
         "system_prompt": "None",
         "teacher_model": "None",
         "teacher_model_revision": "None",
+        "train_on_assistant_marker": "True",
         "train_on_completions_only": "True",
     },
 }

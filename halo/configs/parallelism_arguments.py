@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass, field, fields
 
-from halo.config_validation import ValidatedConfig, present, require_int
+from halo.config_validation import ValidatedConfig, present, require_finite, require_int
 from halo.distributed.expert_parallel.config import EPBufferBackend
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.distributed.parallelism_rules import AXES, EPScope, PPSchedule, reject_cross_domain_determinism
@@ -86,6 +86,15 @@ class ParallelismArguments(ValidatedConfig):
             "help": "Use AdamWBF16 (BF16 master weights with stochastic rounding, 6 B/param); unset = auto, on under "
             "bf16 with the default AdamW and off under replicated DDP. False builds the stock AdamW over the "
             "parameters as loaded, BF16 under bf16. See agent-docs/optimization/bf16-optimizer.md#usage."
+        },
+    )
+    vision_lr: float | None = field(
+        default=ParallelismConfig.vision_lr,
+        metadata={
+            "help": "Learning rate for the trainable parameters under the vision tower, so a VLM adapter adapts its "
+            "tower more gently than its language layers. Unset trains every trainable parameter at "
+            "`learning_rate`. A run with no trainable parameter under the tower refuses it rather than ignore it. "
+            "See agent-docs/reference/configuration-reference.md#parallelismconfig."
         },
     )
     use_grouped_gemm: bool = field(
@@ -327,6 +336,9 @@ class ParallelismArguments(ValidatedConfig):
         )
         for layers in self.pipeline_split or ():
             require_int(type(self).__name__, pipeline_split=layers)
+        # A rate, so not an int: 0 would zero the tower's updates instead of leaving them at `learning_rate`.
+        require_finite(type(self).__name__, gt=0, why="set vision_lr to a positive rate or leave it unset",
+                       **present(vision_lr=self.vision_lr))
 
 
 def _reject_unsupported_lowp(lowp: LowpSpec, trainer_cls) -> None:

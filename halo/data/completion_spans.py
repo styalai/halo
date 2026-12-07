@@ -29,6 +29,18 @@ PADDED_SPAN_POLICY: dict[str, bool] = {
 }
 # Packed rows carry no trailing pad, so only there may a terminator-less turn end at the last position.
 PACKED_SPAN_POLICY: dict[str, bool] = {**PADDED_SPAN_POLICY, "eos_fallback_to_end": True}
+
+
+def completion_span_policy(include_marker: bool, *, packed: bool = False) -> dict[str, bool]:
+    """The ``resolve_completion_spans`` policy with the marker inside or outside the supervised span.
+
+    ``include_marker=True`` (the default) trains the assistant-turn prefix as well; ``False`` starts at the first
+    answer token, as a trainer that masks its whole prompt does. Both paths search the same terminator.
+    """
+    policy = PACKED_SPAN_POLICY if packed else PADDED_SPAN_POLICY
+    return policy if include_marker else {**policy, "include_marker": False}
+
+
 SELF_DISTILL_SPAN_POLICY: dict[str, bool] = {
     "include_marker": False,
     "bound_by_next_start": False,

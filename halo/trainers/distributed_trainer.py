@@ -49,6 +49,7 @@ from halo.models.introspection.context_window import bounded_row_length
 from halo.models.introspection.unwrapping import find_peft_model, unwrap_framework_wrappers
 from halo.models.moe.config_fields import resolve_active_router_aux_loss_coef
 from halo.models.moe.router_logits import mark_router_logits_forced_off
+from halo.optimizers.param_groups import VISION_TOWER_MARKER, regroup_vision_lr
 from halo.optimizers.registry import (
     NAMED_OPTIMIZER_BUILDERS,
     optim_name,
@@ -683,10 +684,23 @@ class DistributedTrainerMixin(
                     optim_name(self.args.optim), self.parallelism_config, getattr(self.model, "config", None)
                 )
                 super().create_optimizer()
+            self._apply_vision_lr()
 
         self._register_grad_sync_step_hooks()
         self._install_nonfinite_step_skip()
         return self.optimizer
+
+    def _apply_vision_lr(self) -> None:
+        """Give the trainable parameters under the vision tower their own rate, before the scheduler reads the groups."""
+        vision_lr = getattr(self.parallelism_config, "vision_lr", None)
+        if not vision_lr or self.optimizer is None:
+            return
+        moved = regroup_vision_lr(self.optimizer, self.model.named_parameters(), vision_lr)
+        if not moved:
+            raise ValueError(
+                f"vision_lr={vision_lr} is set and no trainable parameter sits under '{VISION_TOWER_MARKER}', so the "
+                f"rate would be ignored. Drop it, or check the LoRA targets cover the tower."
+            )
 
     def cleanup_ep(self):
         """COLLECTIVE. Destroy the DeepEP buffers; call when done with the trainer, before GC tears down the CUDA

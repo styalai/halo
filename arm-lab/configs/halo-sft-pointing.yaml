@@ -1,8 +1,12 @@
-# SFT — Ministral 3 3B pointing, LoRA on v3's target set.
+# SFT — exploratory pointing over mix plus edge scenes.
+#
+# The v3-matched run is `halo-sft-v3-exact.yaml`: same 17,404-row mix, constant rates,
+# stock AdamW and the selected checkpoint. This file keeps the broader mix-plus-edges
+# experiment and is not the recipe the submitted pointing adapter came from.
 #
 # The dataset is `styal/pointing-merged`, mounted at /data and self-contained: the rows
 # carry a `messages` column and the images sit beside it under `images/`, so this file
-# runs wherever that repository is mounted. One epoch is 2,248 steps at batch 8.
+# runs wherever that repository is mounted. One epoch is 2,402 steps at batch 8.
 #
 # Launch (the image carries Halo and its entry points; `cd /data` first, the image paths
 # in the rows are relative):
@@ -16,7 +20,7 @@ use_liger_kernel: false               # no applier for this class; on, the run o
 # --- Dataset ---
 dataset: /data/halo/train.jsonl
 conversation_field: messages
-test_size: 0.02
+test_size: null                       # held-out scoring is external; train every row
 
 # --- LoRA ---
 use_peft: true
@@ -35,6 +39,10 @@ num_train_epochs: 1.0
 gradient_checkpointing: false    # 96 GB holds a 3B + LoRA at batch 8 without it,
                                  # and recomputing the tower is most of the step time
 learning_rate: 5.0e-05       # the rate v3 trained at, with the same target set
+# v3 adapted the Pixtral tower at 1e-5 and everything else at 5e-5. With one rate for both, the tower's
+# several-times-larger gradient mass takes the larger share of every clipped step and the language layers train
+# slower than the same recipe with two rates measured: their LoRA norm reached 3.68 against v3's 5.30.
+vision_lr: 1.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 20
 
@@ -45,8 +53,8 @@ packing: false                        # images cannot be packed
 # --- Output ---
 output_dir: /outputs/sft-pointing
 eval_strategy: "no"
-save_strategy: "steps"        # one epoch is 2,248 steps at batch 8
-save_steps: 2248
+save_strategy: "steps"        # one epoch is 2,402 steps at batch 8
+save_steps: 2402
 save_total_limit: 1
 save_only_model: true
 

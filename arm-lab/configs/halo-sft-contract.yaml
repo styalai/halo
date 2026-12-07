@@ -1,15 +1,17 @@
 # SFT — stage 2 of the pointing work: the contract, on top of the pointing adapter.
 #
 # Halo cannot start from an adapter, so the pointing stage is merged into the base first
-# (scripts/after_training/merge_peft_adapters.py) and this run starts from that checkpoint,
-# passed as --model_name_or_path=.
+# and this run starts from that checkpoint, passed as --model_name_or_path=.
+#
+#   python /workspace/scripts/after_training/merge_peft_adapters.py \
+#       --adapter_dir styal/pointing-halo-sft-v3exact --output_dir /tmp/merged
 #
 # The dataset is `styal/pointing-contract-pointing`, mounted at /data. Its `halo/` split
 # carries the conversation alone: Halo reads an `image` column as a second image source and
-# expands the pixels twice. 645 rows at batch 8 is 79 steps an epoch.
+# expands the pixels twice. 645 rows at batch 8 is 81 steps an epoch.
 #
-#   cd /data && halo launch sft /cfg/halo-sft-contract.yaml \
-#       -- --model_name_or_path=/tmp/merged --max_steps=237 \
+#   cd /data && halo launch sft /workspace/arm-lab/configs/halo-sft-contract.yaml \
+#       -- --model_name_or_path=/tmp/merged --max_steps=243 \
 #          --push_to_hub=true --hub_model_id=styal/pointing-halo-contract
 
 # --- Model ---
@@ -19,7 +21,7 @@ use_liger_kernel: false
 # --- Dataset ---
 dataset: /data/halo/train.jsonl
 conversation_field: messages
-test_size: 0.02
+test_size: null                       # train every contract row; scoring uses validation separately
 
 # --- LoRA ---
 use_peft: true
@@ -47,7 +49,7 @@ packing: false
 output_dir: /outputs/sft-contract
 eval_strategy: "no"
 save_strategy: "steps"
-save_steps: 79
+save_steps: 81
 save_total_limit: 4
 save_only_model: true
 

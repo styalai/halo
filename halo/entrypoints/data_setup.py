@@ -600,6 +600,7 @@ def prepare_raw_vlm_split(
         training_config.max_length,
         response_prompt_template=args.assistant_message_template,
         train_on_completions_only=args.train_on_completions_only,
+        train_on_assistant_marker=args.train_on_assistant_marker,
         model_config=model_config,
         generation_config=generation_config,
     )

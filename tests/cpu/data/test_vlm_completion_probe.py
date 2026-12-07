@@ -65,6 +65,15 @@ def test_naming_the_turn_end_token_as_eos_trains_the_answer():
     assert trained == ["assistant", "The", "digit", "is", "3", ".", "<end_of_turn>"]
 
 
+def test_the_marker_can_be_masked_out_of_the_supervised_span():
+    """A trainer that masks its whole prompt starts the span at the first answer token, not at the turn marker."""
+    processor = _gemma_turn_processor()
+    processor.tokenizer.eos_token = "<end_of_turn>"
+    batch = _completion_collator(processor, train_on_assistant_marker=False)([digit_row()])
+    trained = processor.tokenizer.convert_ids_to_tokens(batch["labels"][0][batch["labels"][0] != LABEL_IGNORE_INDEX])
+    assert trained == ["The", "digit", "is", "3", ".", "<end_of_turn>"]
+
+
 def test_a_marker_the_template_never_renders_is_refused_at_construction():
     processor = tiny_paligemma_processor()
     with pytest.raises(ValueError, match="does not occur in this tokenizer's rendered chat template"):

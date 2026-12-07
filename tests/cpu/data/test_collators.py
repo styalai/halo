@@ -14,6 +14,7 @@ from halo.data.collators.packing import (
 from halo.data.collators.padded import DataCollatorForCompletionOnlyLM
 from halo.data.completion_spans import (
     build_training_labels,
+    completion_span_policy,
     filter_eos_after_responses,
     find_terminator_positions,
 )
@@ -416,6 +417,19 @@ def test_a_pad_valued_token_outside_a_span_stays_masked():
     )
     batch = collator.torch_call([{"input_ids": in_prompt, "seq_lengths": [len(in_prompt)]}])
     assert batch["labels"][0].tolist()[:2] == [IGNORE, IGNORE]
+
+
+def test_the_marker_can_stay_out_of_the_supervised_span():
+    """A prompt-masking trainer starts at the answer token; the marker must not train then."""
+    tok = make_tokenizer()
+    ids = [USER_A, RESP_1, RESP_2, ASST_A, EOS]
+    collator = DataCollatorForCompletionOnlyLM(
+        response_prompt_template=RESPONSE_TEMPLATE_IDS,
+        tokenizer=tok,
+        span_policy=completion_span_policy(include_marker=False),
+    )
+    labels = collator.torch_call([{"input_ids": ids, "attention_mask": [1] * len(ids)}])["labels"][0].tolist()
+    assert labels == [IGNORE, IGNORE, IGNORE, ASST_A, EOS]
 
 
 def test_a_pad_valued_token_opening_a_document_keeps_the_boundary_mask():

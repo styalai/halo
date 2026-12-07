@@ -11,6 +11,7 @@ import torch
 from halo.data.completion_spans import (
     PADDED_SPAN_POLICY,
     build_training_labels,
+    completion_span_policy,
     reject_untrainable_completions,
     resolve_span_bounds,
 )
@@ -62,10 +63,16 @@ class VLMDataCollator:
         *,
         train_on_completions_only: bool,
         response_prompt_template=None,
+        train_on_assistant_marker: bool | None = None,
         model_config=None,
         generation_config=None,
     ):
         reject_missing_response_marker(response_prompt_template, train_on_completions_only, type(self).__name__)
+        if train_on_assistant_marker is False and not train_on_completions_only:
+            raise ValueError("train_on_assistant_marker=False requires train_on_completions_only=True")
+        # None keeps the subclass's policy: self-distillation starts after its marker already.
+        if train_on_assistant_marker is not None:
+            self._COMPLETION_SPAN_POLICY = completion_span_policy(train_on_assistant_marker)
         self.processor = processor
         self.tokenizer = tokenizer
         self.max_length = max_length

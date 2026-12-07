@@ -159,6 +159,11 @@ def _prepare_raw_text_splits(ds, args, sft_config, tokenizer, hf_config, generat
 
 
 def _verify_metadata(metadata, args, sft_config, model_config, processing_class, eos_token_ids) -> None:
+    if metadata is not None and not args.train_on_assistant_marker:
+        raise ValueError(
+            "train_on_assistant_marker=False masks the marker when labels are built at collation, and this "
+            "preprocessed dataset carries its baked labels. Re-prepare it with the same setting, or use the raw rows."
+        )
     verify_preprocessed_dataset(
         metadata,
         required_max_length=sft_config.max_length,
@@ -192,6 +197,7 @@ def _flat_text_collator(
         pad_to_multiple_of=pad_to_multiple_of,
         use_context_parallel=parallelism_config.is_cp_mode,
         train_on_last_assistant_only=args.train_on_last_assistant_only,
+        train_on_assistant_marker=args.train_on_assistant_marker,
         model_config=hf_config,
         generation_config=generation_config,
         per_device_train_batch_size=sft_config.per_device_train_batch_size,

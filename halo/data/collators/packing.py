@@ -199,6 +199,7 @@ class DataCollatorForCompletionOnlyLMWithPacking(DataCollatorWithPacking):
         emit_varlen_always: bool = False,
         emit_varlen_on_flash_restart: bool = False,
         emit_varlen_one_document: bool = False,
+        span_policy: dict[str, bool] | None = None,
     ):
         super().__init__(
             tokenizer=tokenizer,
@@ -210,6 +211,7 @@ class DataCollatorForCompletionOnlyLMWithPacking(DataCollatorWithPacking):
 
         self.response_prompt_template = response_prompt_template
         self.train_on_last_assistant_only = train_on_last_assistant_only
+        self.span_policy = PACKED_SPAN_POLICY if span_policy is None else span_policy
         self.response_token_ids = tokenize_response_template(response_prompt_template, self.tokenizer)
         self.eos_token_ids = eos_token_ids if eos_token_ids is not None else resolve_eos_token_ids(self.tokenizer)
         self.span_bounds = resolve_span_bounds(self.tokenizer, self.response_token_ids, self.eos_token_ids)
@@ -231,6 +233,7 @@ class DataCollatorForCompletionOnlyLMWithPacking(DataCollatorWithPacking):
                 self.response_prompt_template,
                 tokenizer=self.tokenizer,
                 span_bounds=self.span_bounds,
+                span_policy=self.span_policy,
             )
 
         return batch
@@ -266,7 +269,7 @@ class DataCollatorForCompletionOnlyLMWithPacking(DataCollatorWithPacking):
             self.response_token_ids,
             self.eos_token_ids,
             train_on_last_assistant_only=self.train_on_last_assistant_only,
-            span_policy=PACKED_SPAN_POLICY,
+            span_policy=self.span_policy,
             response_prompt_template=self.response_prompt_template,
             tokenizer=self.tokenizer,
             row_label="packed document",
@@ -324,12 +327,14 @@ class DataCollatorWithFlatteningAndCompletionMask(DataCollatorWithFlattening):
     response_prompt_template: str | list[int] = None
     train_on_last_assistant_only: bool = False
     eos_token_ids: frozenset[int] | None = None
+    span_policy: dict[str, bool] | None = None
 
     def __post_init__(self):
         if self.tokenizer is None:
             raise ValueError("tokenizer must be provided")
         reject_missing_response_marker(self.response_prompt_template, True, type(self).__name__)
         self.response_token_ids = tokenize_response_template(self.response_prompt_template, self.tokenizer)
+        self.span_policy = PACKED_SPAN_POLICY if self.span_policy is None else self.span_policy
 
         if self.eos_token_ids is None:
             self.eos_token_ids = resolve_eos_token_ids(self.tokenizer)
@@ -345,7 +350,7 @@ class DataCollatorWithFlatteningAndCompletionMask(DataCollatorWithFlattening):
             self.response_token_ids,
             self.eos_token_ids,
             train_on_last_assistant_only=self.train_on_last_assistant_only,
-            span_policy=PACKED_SPAN_POLICY,
+            span_policy=self.span_policy,
             response_prompt_template=self.response_prompt_template,
             tokenizer=self.tokenizer,
             row_label="flattened sample",

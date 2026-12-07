@@ -52,6 +52,14 @@ class ConversationRenderArguments(ValidatedConfig):
             "it is off."
         },
     )
+    train_on_assistant_marker: bool = field(
+        default=True,
+        metadata={
+            "help": "Whether the assistant_message_template's own marker is supervised, as part of the assistant turn. "
+            "False masks it with the prompt, matching trainers that mask everything before the first answer token. "
+            "Read only at collation; a preprocessed dataset carries its baked labels."
+        },
+    )
     model_supports_system_role: bool = field(
         default=True,
         metadata={
@@ -77,6 +85,12 @@ class ConversationRenderArguments(ValidatedConfig):
             raise ValueError(
                 f"{owner}: assistant_message_template marks the completions train_on_completions_only trains on, and "
                 f"that is off, so nothing would read it. Remove it, or set train_on_completions_only: true."
+            )
+        if not self.train_on_assistant_marker and not self.train_on_completions_only:
+            raise ValueError(
+                f"{owner}: train_on_assistant_marker=False masks the marker out of a completion span, and "
+                f"train_on_completions_only is off, so the setting would do nothing. Remove it, or turn completion "
+                f"masking on."
             )
 
 

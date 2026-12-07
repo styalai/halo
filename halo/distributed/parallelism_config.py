@@ -56,6 +56,10 @@ class ParallelismConfig:
     fp32_non_ep_params: bool = False  # fp32 non-expert masters; compute stays bf16 via autocast
     fp32_grad_reduce: bool = False
     bf16_optimizer: bool | None = None  # AdamWBF16; None = on under bf16 with a default optim, off under DDP
+    # Learning rate for the trainable parameters under the vision tower; None trains every parameter at the run's
+    # `learning_rate`. A VLM adapter wants its tower adapted more gently than its language layers, and one rate for
+    # both hands the tower's much larger gradient mass a larger share of every clipped step.
+    vision_lr: float | None = None
     use_grouped_gemm: bool = True  # at ep_size=1 this alone applies the EP layers
 
     lowp: LowpSpec = field(default_factory=LowpSpec)

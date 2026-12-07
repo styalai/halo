@@ -130,6 +130,7 @@ def _text_distill_collator(args, tokenizer, model_config, generation_config):
         tokenizer=tokenizer,
         train_on_completions_only=args.train_on_completions_only,
         assistant_message_template=args.assistant_message_template,
+        train_on_assistant_marker=args.train_on_assistant_marker,
         model_config=model_config,
         generation_config=generation_config,
     ) or DataCollatorForCausalLMWithPadding(tokenizer=tokenizer, mlm=False)
