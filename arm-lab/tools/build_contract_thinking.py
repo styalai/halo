@@ -1,0 +1,297 @@
+"""Build the first 500 rows of the thinking contract set.
+
+Each scene is a varied pointing-style tabletop: cube/slab/prism/cylinder, six colours,
+three sizes, an open box, jittered camera and a sampled arm pose. The first assistant
+turn carries a prose scene description and a plan; later turns carry the updated scene
+and the remaining plan. No pixel, distance or joint angle goes in the think block.
+
+    ./.venv/bin/python tools/build_contract_thinking.py
+
+Rows are kept only when the fixed, non-moving jaw tip can reach the target. Pick→place
+episodes are rendered twice: the object is moved to the fixed tip above the box for the
+second frame, then the model is asked to lower it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import mujoco
+import numpy as np
+from PIL import Image
+
+from mj import props
+from mj.scene import Scene
+from robot.kinematics import reach, tcp_pose
+from robot.model import arm_state, fixed_tip_offset
+from tools.make_descriptions import jaws3_of, place, projection_ok, sample_pose
+from vla.primitives import SYSTEM, state_line
+
+SIZE = 640
+OUT = Path(__file__).resolve().parents[1] / "data" / "pointing-contract-thinking"
+TRAIN_SEED = 9000
+VAL_SEED = 9200
+TRAIN_ROWS = 444
+VAL_ROWS = 56
+DIRECTIONS = ("left", "right")
+
+
+def fixed_tip(arm, q) -> np.ndarray:
+    tool, rotation = tcp_pose(arm, np.asarray(q)[:5])
+    return tool + rotation @ fixed_tip_offset()
+
+
+def solve_fixed(arm, point, seed):
+    offset = fixed_tip_offset()
+    point = np.asarray(point, dtype=float)
+    solution, _ = reach(arm, seed, point - offset, roll=0.0)
+    _, rotation = tcp_pose(arm, solution.q[:5])
+    solution, _ = reach(arm, solution.q, point - rotation @ offset, roll=0.0)
+    return solution.q, float(np.linalg.norm(fixed_tip(arm, solution.q) - point))
+
+
+def visible(image: Image.Image, pixel, colour: str, radius: int = 5) -> bool:
+    u, v = int(round(pixel[0])), int(round(pixel[1]))
+    if not (radius <= u < SIZE - radius and radius <= v < SIZE - radius):
+        return False
+    patch = np.asarray(image.crop((u - radius, v - radius, u + radius + 1,
+                                   v + radius + 1)), dtype=float)
+    wanted = np.asarray(props.COLOURS[colour][:3], dtype=float) * 255.0
+    return bool((np.linalg.norm(patch - wanted, axis=2) < 120.0).sum() >= 4)
+
+
+def object_name(prop: dict) -> str:
+    return f"{prop['size']} {prop['colour']} {prop['shape']}"
+
+
+def scene_sentence(visible_props: list[tuple[dict, np.ndarray, np.ndarray]],
+                   box_pixel: np.ndarray) -> str:
+    parts = []
+    for prop, _world, pixel in visible_props[:3]:
+        side = "left" if pixel[0] < box_pixel[0] else "right"
+        parts.append(f"a {object_name(prop)} {side} of the box")
+    return "I see " + ", ".join(parts) + "."
+
+
+def think(scene: str, plan: str) -> str:
+    return f"[THINK]\nscene: {scene}\nplan: {plan}\n[/THINK]"
+
+
+def action_json(action: str, u: float | None = None, v: float | None = None,
+                toward=None, closed: bool | None = None,
+                rotation: float | None = None) -> str:
+    if action == "jaw":
+        body = {"action": "jaw", "closed": bool(closed),
+                "rotation": round(float(rotation), 1)}
+    else:
+        body = {"action": action, "object": [int(round(u)), int(round(v))]}
+        if toward is not None:
+            body["toward"] = [int(round(toward[0])), int(round(toward[1]))]
+    return json.dumps(body, separators=(",", ":"))
+
+
+def assistant(scene: str, plan: str, action: str, **kwargs) -> dict:
+    text = think(scene, plan) + "\n" + action_json(action, **kwargs)
+    return {"role": "assistant", "content": [{"type": "text", "text": text}]}
+
+
+def user(image: str, task: str, state: str) -> dict:
+    return {"role": "user", "content": [
+        {"type": "image", "image": image},
+        {"type": "text", "text": f"Task: {task}\n{state}"},
+    ]}
+
+
+def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
+    rng = np.random.default_rng(seed)
+    arm = arm_state()
+    scene = Scene(seed=seed, varied=True)
+    scene.reset(seed)
+    scene.jitter_view(rng)
+    props.recolour_arm(scene, rng)
+    shown, box = place(scene, rng, 4)
+    for _ in range(8):
+        joints, grip = sample_pose(
+            arm, rng, avoid=[(prop["x"], prop["y"]) for prop in shown])
+        scene.set_joints(joints, grip)
+        scene.control(0.5)
+        if projection_ok(scene, shown, jaws3_of(scene, arm), size=SIZE):
+            break
+    mujoco.mj_forward(scene.model, scene.data)
+    first = Image.fromarray(scene.render(size=SIZE, axes=True))
+
+    visible_props = []
+    for prop in shown:
+        body = scene._body(props.name_of(prop["shape"], prop["colour"]))
+        world = scene.data.mocap_pos[scene.model.body_mocapid[body]].copy()
+        pixel = scene.project(np.array([world]), name="front", size=SIZE)[0]
+        if visible(first, pixel, prop["colour"]):
+            visible_props.append((prop, world, pixel))
+    if not visible_props:
+        return []
+
+    target_prop, target_world, target_pixel = visible_props[seed % len(visible_props)]
+    q, residual = solve_fixed(arm, target_world, np.asarray(joints, dtype=float))
+    if residual > 0.020:
+        return []
+    box_world = scene.data.xpos[scene._body("box")].copy()
+    box_pixel = scene.project(np.array([box_world]), name="front", size=SIZE)[0]
+    first_path = images / f"seed-{seed:04d}-a.jpg"
+    first.save(first_path, quality=90)
+    first_rel = f"{mount}/images/{first_path.name}"
+    scene_text = scene_sentence(visible_props, box_pixel)
+    target = object_name(target_prop)
+    state = state_line(np.asarray(joints, dtype=float), float(grip),
+                       float(joints[4]), "control: camera ready")
+    rows = []
+
+    for action, task, plan in (
+        ("pick", f"grab the {target}", f"Pick the {target} and lift it clear."),
+        ("touch", f"touch the {target}", f"Move down and touch the {target}."),
+        ("go", f"hover over the {target}", f"Hover over the {target}."),
+    ):
+        rows.append({"seed": seed, "messages": [
+            {"role": "system", "content": [{"type": "text", "text": SYSTEM}]},
+            user(first_rel, task, state),
+            assistant(scene_text, plan, action, u=target_pixel[0], v=target_pixel[1]),
+        ]})
+
+    # One camera-relative push.
+    eye, rotation, _ = scene.camera_frame("front")
+    right = rotation[:, 0].copy()
+    right[2] = 0.0
+    right /= np.linalg.norm(right)
+    direction = DIRECTIONS[seed % len(DIRECTIONS)]
+    toward_world = target_world + (right if direction == "right" else -right) * 0.06
+    toward = scene.project(np.array([toward_world]), name="front", size=SIZE)[0]
+    if np.isfinite(toward).all() and 0 <= toward[0] < SIZE and 0 <= toward[1] < SIZE:
+        rows.append({"seed": seed, "messages": [
+            {"role": "system", "content": [{"type": "text", "text": SYSTEM}]},
+            user(first_rel, f"push the {target} {direction}", state),
+            assistant(scene_text, f"Move behind the {target} and push it {direction}.",
+                      "push", u=target_pixel[0], v=target_pixel[1], toward=toward),
+        ]})
+
+    # A jaw row: opening/closing and absolute wrist roll, no pixel.
+    closed = bool(seed % 2)
+    rotation_deg = float(np.rad2deg(joints[4])) + (30.0 if seed % 3 else -30.0)
+    rotation_deg = float(np.clip(rotation_deg, -150.0, 150.0))
+    jaw_plan = ("Close the jaws and rotate the wrist."
+                if closed else "Open the jaws and rotate the wrist.")
+    rows.append({"seed": seed, "messages": [
+        {"role": "system", "content": [{"type": "text", "text": SYSTEM}]},
+        user(first_rel, "adjust the jaws", state),
+        assistant(scene_text, jaw_plan, "jaw", closed=closed, rotation=rotation_deg),
+    ]})
+
+    # Pick then place: render the held object above the box for the second turn.
+    place_world = box_world + np.array([0.0, 0.0, 0.07])
+    place_q, place_residual = solve_fixed(arm, place_world, np.asarray(q, dtype=float))
+    place_pixel = scene.project(np.array([place_world]), name="front", size=SIZE)[0]
+    if (place_residual <= 0.020 and np.isfinite(place_pixel).all()
+            and 0 <= place_pixel[0] < SIZE and 0 <= place_pixel[1] < SIZE):
+        plan = f"Pick the {target} and place it in the box."
+        head = [
+            {"role": "system", "content": [{"type": "text", "text": SYSTEM}]},
+            user(first_rel, f"put the {target} in the box", state),
+            assistant(scene_text, plan, "pick",
+                      u=target_pixel[0], v=target_pixel[1]),
+        ]
+        scene.set_joints(place_q, 1.0)
+        body = scene._body(props.name_of(target_prop["shape"], target_prop["colour"]))
+        scene.data.mocap_pos[scene.model.body_mocapid[body]] = place_world
+        mujoco.mj_forward(scene.model, scene.data)
+        second = Image.fromarray(scene.render(size=SIZE, axes=True))
+        second_path = images / f"seed-{seed:04d}-b.jpg"
+        second.save(second_path, quality=90)
+        second_rel = f"{mount}/images/{second_path.name}"
+        held_state = state_line(np.asarray(place_q, dtype=float), 1.0,
+                                float(place_q[4]),
+                                f"holding the {target} above the box, jaws closed")
+        head.append(user(second_rel, "continue with the plan", held_state))
+        head.append(assistant(f"The {target} is held above the box.",
+                              f"Lower the {target} into the box and release it.",
+                              "place", u=place_pixel[0], v=place_pixel[1]))
+        rows.append({"seed": seed, "messages": head})
+
+    return rows
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", default=str(OUT))
+    args = parser.parse_args()
+    out = Path(args.out)
+    images = out / "images"
+    images.mkdir(parents=True, exist_ok=True)
+    train, val = [], []
+    seed = TRAIN_SEED
+    while len(train) < TRAIN_ROWS:
+        train += rows_for_scene(seed, images, "/data")
+        seed += 1
+    seed = VAL_SEED
+    while len(val) < VAL_ROWS:
+        val += rows_for_scene(seed, images, "/data")
+        seed += 1
+    train, val = train[:TRAIN_ROWS], val[:VAL_ROWS]
+    for name, part in (("train", train), ("validation", val)):
+        (out / f"{name}.jsonl").write_text(
+            "\n".join(json.dumps(row) for row in part) + "\n")
+        halo = out / "halo"
+        halo.mkdir(exist_ok=True)
+        (halo / f"{name}.jsonl").write_text(
+            "\n".join(json.dumps({"messages": row["messages"]}) for row in part) + "\n")
+    (out / "README.md").write_text(card(len(train), len(val)))
+    print(f"{len(train)} train + {len(val)} validation = {len(train) + len(val)} rows")
+
+
+def card(train: int, validation: int) -> str:
+    return f"""---
+license: apache-2.0
+task_categories:
+- image-text-to-text
+language:
+- en
+tags:
+- robotics
+- so-101
+- pointing
+- contract
+- white-circle-halo-competition
+pretty_name: Pointing Contract Thinking
+---
+
+# Pointing Contract Thinking
+
+The first {train + validation} rows of the thinking contract set: {train} train and
+{validation} validation conversations, split by scene seed.
+
+Each row is one 640 by 640 MuJoCo tabletop scene with varied cubes, slabs, prisms,
+cylinders, six colours and three sizes. The assistant starts the first decision with a
+prose scene description and a plan, then writes one JSON action:
+
+```text
+[THINK]
+scene: I see a large red cube left of the box and a small blue cylinder right of it.
+plan: Pick the red cube and place it in the box.
+[/THINK]
+{{"action":"pick","object":[u,v]}}
+```
+
+The think block contains no pixels, distances or joint angles. Later turns carry the
+updated scene and the remaining plan. Pick→place episodes have two turns.
+
+Actions: `pick`, `place`, `touch`, `go`, `push`, `jaw`.
+
+The aim point is the fixed, non-moving jaw tip. Rows are kept only when that tip can
+reach the target.
+"""
+
+
+if __name__ == "__main__":
+    main()

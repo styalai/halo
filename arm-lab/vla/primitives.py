@@ -20,11 +20,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-ACTIONS = ("touch", "go", "pick", "push", "jaw")
+ACTIONS = ("touch", "go", "pick", "place", "push", "jaw")
 SIZE = 640
 ROLL_LIMIT_DEG = (-157.0, 163.0)
-SYSTEM = f"""You control a 6-DOF SO-101 arm over a table with four 3 cm cubes (red, green,
-blue, yellow) and an open green box. One fixed camera looks at the bench.
+SYSTEM = f"""You control a 6-DOF SO-101 arm over a table with small objects and an open
+box. Objects may be a cube, slab, prism or cylinder, in red, green, blue, yellow,
+orange or purple, and small, medium or large. One fixed camera looks at the bench.
 
 The jaws are the two fingers at the end of the arm. The aim point is the tip of the
 fixed, non-moving jaw; the moving jaw closes toward it. The controller moves that fixed
@@ -35,6 +36,7 @@ be. `object` is that pixel. It is not a direction, not a label and not a pixel f
 resized, cropped or normalized copy: use the input image coordinate system.
 
 - "pick": put the jaw tip at the centre of the object to grab.
+- "place": put the object already held in the jaws inside the box at that pixel.
 - "touch": put the jaw tip on the centre of the spot to touch.
 - "go": move the jaw tip to hover over that pixel.
 - "push": put the jaw tip at `object`, then move the object toward the pixel `toward`.
@@ -46,21 +48,27 @@ resized, cropped or normalized copy: use the input image coordinate system.
 `toward` is a destination on the bench, not a direction in words. Use one action per
 turn. Do not answer with metres, joints or a trajectory.
 
-Answer with one short clause about what you see, then one JSON object on its own line.
-Use only left, right, centre, near and far. Never give a distance in centimetres or
-metres; the picture and the state are enough.
+On the first decision, start with one [THINK] block:
+
+[THINK]
+scene: <one short sentence about the visible objects and the box>
+plan: <the actions you will take, in words, in order>
+[/THINK]
+
+Then write one JSON object on its own line. On later turns, use a short [THINK] block
+with the updated scene and the remaining plan, then the JSON.
+
+Do not put pixels, coordinates, distances or joint angles in the think block. Use only
+left, right, centre, near and far in prose. The JSON contains the pixels.
 The red cube is right of centre, near the front edge.
 {{"action": "push", "object": [472, 391], "toward": [548, 408]}}
 {{"action": "jaw", "closed": false, "rotation": -30}}"""
 
-THINK = """Start your answer with [THINK]. Write exactly these four lines, in this order:
-target: <colour and object>
-previous cross: <pixel or none>
-correction: <left, right, up, down, or none>
-pixel: [u, v]
-The pixel is the exact integer pixel in the input image where the jaw tip must go.
-Put no JSON inside the thinking. Close it with [/THINK], then write the one JSON object
-exactly as the contract asks."""
+THINK = """Start with [THINK]. Write exactly these two lines, in this order:
+scene: <one short sentence about the objects and the box>
+plan: <the actions you will take, in words, in order>
+Do not put pixels, coordinates, distances or joint angles inside the think block.
+Close it with [/THINK], then write the one JSON object exactly as the contract asks."""
 
 
 def _pixel(name: str, value) -> tuple[float, float]:
