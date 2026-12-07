@@ -843,7 +843,13 @@ class Lab:
                 self._stall_actual = actual[:5].copy()
                 self._stall_since = now
                 return False
-            return now - getattr(self, "_stall_since", now) > 3.0
+            # A command that just reported settled clears `_stall_since`; the next poll
+            # can still land here before the arm has moved, so start the stall clock
+            # instead of subtracting from None.
+            if self._stall_since is None:
+                self._stall_since = now
+                return False
+            return now - self._stall_since > 3.0
         actual = self.scene.joints()
         return (float(np.abs(actual[:5] - self.q).max()) < 0.025
                 and abs(self.measured_grip() - self.grip) < 0.08)
