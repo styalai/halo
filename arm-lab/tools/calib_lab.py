@@ -1805,14 +1805,33 @@ class Lab:
                     previous = (f"Previous answer: {self.model_action.get('action')} "
                                 f"at [{self.model_action['object'][0]}, "
                                 f"{self.model_action['object'][1]}].")
+                # First pass: the same checkpoint in plain description mode. The
+                # contract prompt suppresses prose, but without the JSON instruction
+                # the model does write a real observation.
                 self.model_answer = ""
-                self.model_status = ("thinking on the first decision ..." if first
-                                     else "thinking fast ...")
-                conversation = messages(task, joints, grip, roll, last, think=first,
+                self.model_status = "thinking ..."
+                think_system = (
+                    "You control a 6-DOF SO-101 arm over a tabletop. Before acting, "
+                    "say in one short sentence what you see and which object you will "
+                    "act on. Do not output JSON."
+                )
+                think_conversation = [
+                    {"role": "system",
+                     "content": [{"type": "text", "text": think_system}]},
+                    {"role": "user", "content": [
+                        {"type": "image"},
+                        {"type": "text", "text": f"Task: {task}"},
+                    ]},
+                ]
+                policy([image], think_conversation, on_token=self._model_token,
+                       max_new_tokens=64)
+                # Second pass: the trained contract answer.
+                self.model_answer = ""
+                self.model_status = "acting ..."
+                conversation = messages(task, joints, grip, roll, last, think=False,
                                         marked=marked, previous=previous)
-                budget = THINK_TOKENS if first else FAST_TOKENS
                 answer = policy([image], conversation, on_token=self._model_token,
-                                max_new_tokens=budget)
+                                max_new_tokens=FAST_TOKENS)
                 parsed = parse_primitive(answer)
                 if first and not parsed.usable:
                     self.model_answer += "\n\n[first thinking answer incomplete; fast retry]\n"
