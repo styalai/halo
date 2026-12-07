@@ -1326,6 +1326,28 @@ class Lab:
         self.message = (f"push: behind the object at {np.round(point[:2], 3)} m, "
                         f"toward {np.round(goal[:2], 3)} m")
 
+    def command_jaw(self, closed: bool, rotation: float) -> bool:
+        """Set the jaw opening and absolute wrist roll, without a pixel target."""
+        target = self.q[:5].copy()
+        target[4] = float(np.deg2rad(rotation))
+        self.queue.clear()
+        self.leg_grips.clear()
+        self.target_q = np.asarray(target, dtype=float)
+        self.final_joints = self.target_q.copy()
+        self.target_grip = 1.0 if closed else 0.0
+        self.pending_grip = None
+        self.close_at = None
+        self.close_then = []
+        self.pick_pending = False
+        self.warn = False
+        self.arg = {"action": "jaw", "closed": bool(closed),
+                    "rotation": float(rotation)}
+        self.message = (f"jaw: {'closed' if closed else 'open'} at "
+                        f"{rotation:+.0f} degrees")
+        self._trace_start("jaw", 0, 0)
+        self._trace_plan()
+        return True
+
     def command(self, action: str, u: float, v: float,
                 toward: tuple[float, float] | None = None,
                 dry_run: bool = False) -> bool:
@@ -1574,8 +1596,11 @@ class Lab:
                 elif "primitive" in action:
                     primitive = Primitive.from_object(action["primitive"])
                     self.push_from = None
-                    self.command(primitive.action, *primitive.object,
-                                 toward=primitive.toward)
+                    if primitive.action == "jaw":
+                        self.command_jaw(primitive.closed, primitive.rotation)
+                    else:
+                        self.command(primitive.action, *primitive.object,
+                                     toward=primitive.toward)
                 elif "click" in action:
                     self.click(*action["click"], action.get("action", "go"))
                 elif action.get("load_camera"):
@@ -1708,6 +1733,16 @@ class Lab:
             if self.contact_mm is None:
                 return False, "no touch result"
             return self.contact_mm <= CONTACT_MM, f"{self.contact_mm:.0f} mm from the centre"
+        if action == "jaw":
+            requested = self.arg or {}
+            want_closed = bool(requested.get("closed"))
+            want_roll = float(requested.get("rotation", 0.0))
+            measured = self.measured_grip()
+            actual_roll = float(np.rad2deg(self.scene.joints()[4]))
+            ok = (abs(measured - (1.0 if want_closed else 0.0)) < 0.08
+                  and abs(actual_roll - want_roll) < 3.0)
+            return ok, (f"jaw {'closed' if measured > 0.5 else 'open'} at "
+                        f"{actual_roll:+.0f} degrees")
         return True, self.message
 
     def _model_loop(self, stop: threading.Event, task: str, path: str,

@@ -20,13 +20,15 @@ from dataclasses import dataclass
 
 import numpy as np
 
-ACTIONS = ("touch", "go", "pick", "push")
+ACTIONS = ("touch", "go", "pick", "push", "jaw")
 SIZE = 640
+ROLL_LIMIT_DEG = (-157.0, 163.0)
 SYSTEM = f"""You control a 6-DOF SO-101 arm over a table with four 3 cm cubes (red, green,
 blue, yellow) and an open green box. One fixed camera looks at the bench.
 
-The jaws are the two fingers at the end of the arm. The jaw tip is the point between
-the two fingertips, and the controller moves that point to the pixel you choose.
+The jaws are the two fingers at the end of the arm. The aim point is the tip of the
+fixed, non-moving jaw; the moving jaw closes toward it. The controller moves that fixed
+tip to the pixel you choose.
 
 Output the exact pixel in the input image you received where you want the jaw tip to
 be. `object` is that pixel. It is not a direction, not a label and not a pixel from a
@@ -36,6 +38,9 @@ resized, cropped or normalized copy: use the input image coordinate system.
 - "touch": put the jaw tip on the centre of the spot to touch.
 - "go": move the jaw tip to hover over that pixel.
 - "push": put the jaw tip at `object`, then move the object toward the pixel `toward`.
+- "jaw": open or close the jaws and set the wrist roll. `closed` is true to shut the
+  jaws, false to open them. `rotation` is the absolute wrist roll in degrees, from
+  -157 to 163. A jaw action has no object pixel.
 
 `object` and `toward` are [u, v], with u to the right and v downward. For a push,
 `toward` is a destination on the bench, not a direction in words. Use one action per
@@ -45,7 +50,8 @@ Answer with one short clause about what you see, then one JSON object on its own
 Use only left, right, centre, near and far. Never give a distance in centimetres or
 metres; the picture and the state are enough.
 The red cube is right of centre, near the front edge.
-{{"action": "push", "object": [472, 391], "toward": [548, 408]}}"""
+{{"action": "push", "object": [472, 391], "toward": [548, 408]}}
+{{"action": "jaw", "closed": false, "rotation": -30}}"""
 
 THINK = """Start your answer with [THINK]. Write exactly these four lines, in this order:
 target: <colour and object>
@@ -74,11 +80,13 @@ def _pixel(name: str, value) -> tuple[float, float]:
 
 @dataclass(frozen=True)
 class Primitive:
-    """One intent and the pixels it acts on."""
+    """One intent, the pixels it acts on, or the jaw opening/roll it sets."""
 
     action: str
-    object: tuple[float, float]
+    object: tuple[float, float] | None = None
     toward: tuple[float, float] | None = None
+    closed: bool | None = None
+    rotation: float | None = None
 
     @classmethod
     def from_object(cls, data: dict) -> "Primitive":
@@ -87,6 +95,19 @@ class Primitive:
         action = str(data.get("action", "")).strip().lower()
         if action not in ACTIONS:
             raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
+        if action == "jaw":
+            if not isinstance(data.get("closed"), bool):
+                raise ValueError("a jaw action needs a boolean `closed`")
+            try:
+                rotation = float(data["rotation"])
+            except (KeyError, TypeError, ValueError) as problem:
+                raise ValueError("a jaw action needs a numeric `rotation`") from problem
+            if not np.isfinite(rotation):
+                raise ValueError("`rotation` must be finite")
+            low, high = ROLL_LIMIT_DEG
+            if not low <= rotation <= high:
+                raise ValueError(f"`rotation` must be between {low:.0f} and {high:.0f} degrees")
+            return cls(action="jaw", closed=bool(data["closed"]), rotation=rotation)
         if "object" not in data:
             raise ValueError("a primitive needs an `object` pixel")
         point = _pixel("object", data["object"])
@@ -98,6 +119,9 @@ class Primitive:
         return cls(action=action, object=point, toward=toward)
 
     def as_object(self) -> dict:
+        if self.action == "jaw":
+            return {"action": "jaw", "closed": bool(self.closed),
+                    "rotation": float(self.rotation)}
         out = {"action": self.action,
                "object": [int(round(self.object[0])), int(round(self.object[1]))]}
         if self.toward is not None:
