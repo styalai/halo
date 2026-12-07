@@ -550,22 +550,15 @@ class Lab:
         self.message = "scene reset"
 
     def can_reach(self, point: np.ndarray, aim: float = 1.0) -> bool:
-        """One solve, not five: is this point somewhere the arm can put its grasp point?
+        """Whether the grasp point can actually be put on this point.
 
-        `reach` is thorough — it walks back along the line until something converges —
-        and that costs five solves when the answer is no. The height search asks the
-        question a dozen times, so it asks the cheap way.
+        The probe must use the same two-step, offset-rotating solve the motion uses.
+        A single low-level solve from the current joints reported the arm's own current
+        fingertip as unreachable, which collapsed every climb to the 3 cm floor.
         """
-        offset = grasp_offset(float(aim))
         point = np.asarray(point, dtype=float)
-        solution = solve(self.arm, self.q[:5], point - offset, roll=0.0)
-        if not solution.converged:
-            return False
-        # the offset turns with the tool, and the tool points down: subtracting it without
-        # rotating it asks for a pose 5 cm below the one that is needed
-        _, rotation = tcp_pose(self.arm, solution.q[:5])
-        return bool(solve(self.arm, solution.q, point - rotation @ offset,
-                          roll=0.0).converged)
+        solution = self.best_tip(point, aim, [self.q[:5], ready_q(self.arm)])
+        return float(np.linalg.norm(self.tip(aim, solution) - point)) <= 0.010
 
     def highest_tip(self, x: float, y: float, aim: float = 0.0,
                     low: float = 0.030, high: float = 0.260) -> float:
