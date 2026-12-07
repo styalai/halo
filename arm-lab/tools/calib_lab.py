@@ -545,6 +545,12 @@ class Lab:
         self.close_then = []
         self.message = "back to the ready pose"
 
+    def set_scene_seed(self, seed: int) -> None:
+        """Move the props to a new fixed seed and return the arm to the ready pose."""
+        self.scene.reset(int(seed))
+        self.reset_scene()
+        self.message = f"scene seed {int(seed)}"
+
     def reset_scene(self) -> None:
         """The fixed-seed scene and the ready pose, so consecutive tasks measure the same bench."""
         self.scene.reset(self.scene.seed)
@@ -1495,6 +1501,7 @@ class Lab:
             "push_moved_mm": self.push_moved,
             "push_off_mm": self.push_off,
             "push_left_mm": self.push_left,
+            "scene_seed": int(self.scene.seed),
             "cubes": self.cube_pixels(),
             "joints": [round(float(x), 4) for x in self.scene.joints()[:5]],
             "grip": round(self.measured_grip(), 3),
@@ -1558,6 +1565,10 @@ class Lab:
                                      body.get("intent", self.model_intent))
                 elif action.get("model_stop"):
                     self.stop_model()
+                elif "scene_seed" in action:
+                    self.set_scene_seed(int(action["scene_seed"]))
+                elif action.get("reset_scene"):
+                    self.reset_scene()
                 elif "primitive" in action:
                     primitive = Primitive.from_object(action["primitive"])
                     self.push_from = None
@@ -1578,8 +1589,6 @@ class Lab:
                     self.retract()
                 elif action.get("home"):
                     self.home()
-                elif action.get("reset_scene"):
-                    self.reset_scene()
                 elif "mode" in action:
                     self.set_mode(str(action["mode"]))
                 elif action.get("reveal"):
@@ -1633,7 +1642,7 @@ class Lab:
             self.model_status = "stopping after this decision ..."
 
     def _model_token(self, piece: str) -> None:
-        self.model_answer = (self.model_answer + piece)[-6000:]
+        self.model_answer = (self.model_answer + piece)[-20000:]
 
     def cube_pixels(self) -> dict:
         """Where each cube sits in the picture right now, for scoring a pointer offline."""
@@ -1888,6 +1897,8 @@ class Handler(BaseHTTPRequestHandler):
             LAB.request({"home": True})
         elif self.path.startswith("/reset_scene"):
             LAB.request({"reset_scene": True})
+        elif self.path.startswith("/seed"):
+            LAB.request({"scene_seed": int(body.get("seed", LAB.scene.seed))})
         elif self.path.startswith("/mode"):
             LAB.request({"mode": body.get("mode", "calibrate")})
         elif self.path.startswith("/reveal"):
@@ -1968,15 +1979,16 @@ PAGE = """<!doctype html>
             margin-top:4px; min-height:1.4em; }
   #msg { margin:0 0 12px; padding:10px; background:#151a22; border:1px solid #232a35;
          border-radius:8px; color:#cfd6e3; min-height:2.4em; }
-  input[type=text] { width:100%; box-sizing:border-box; margin:4px 0; padding:7px;
+  input[type=text], input[type=number] { width:100%; box-sizing:border-box; margin:4px 0; padding:7px;
                      background:#151a22; color:#d8dee9; border:1px solid #2c3444;
                      border-radius:6px; font:inherit; }
   label.check { display:flex; gap:7px; align-items:center; color:#9aa3b8; margin:6px 0; }
-  #modelbuttons { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  #modelbuttons, #scenerow { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
   #modelstatus { color:#8fa0bb; min-height:1.5em; margin:5px 0; }
-  #modelanswer { max-height:210px; overflow:auto; white-space:pre-wrap; margin:6px 0 0;
-                 padding:8px; background:#11161d; border:1px solid #232a35;
-                 border-radius:8px; color:#b9c7da; font:11px/1.45 ui-monospace, monospace; }
+  #modelanswer { max-height:42vh; min-height:70px; overflow:auto; white-space:pre-wrap;
+                 word-break:break-word; margin:6px 0 0; padding:8px;
+                 background:#11161d; border:1px solid #232a35; border-radius:8px;
+                 color:#b9c7da; font:11px/1.45 ui-monospace, monospace; }
 </style>
 <div id="stage"><div id="wrap"><img id="img" alt="scene" src="/frame.png"><div id="marks"></div></div></div>
 <aside>
@@ -2013,6 +2025,13 @@ PAGE = """<!doctype html>
   <div id="modelstatus">model stopped</div>
   <div id="modelpixel" class="k"></div>
   <pre id="modelanswer"></pre>
+  <h1>scene</h1>
+  <div id="scenerow">
+    <input id="seed" type="number" step="1" value="2" aria-label="scene seed">
+    <button id="setseed">set seed</button>
+  </div>
+  <button id="resetscene">reset scene</button>
+  <div id="scenestatus" class="k"></div>
   <h1>calibration</h1>
   <progress id="calprogress" max="16" value="0"></progress>
   <div id="cal"></div>
@@ -2086,7 +2105,14 @@ function paint(next) {
   document.getElementById('modelpixel').textContent = modelPixel
     ? 'red marker = model pointed here: [' + modelPixel[0] + ', ' + modelPixel[1] + ']'
     : '';
-  document.getElementById('modelanswer').textContent = status.model_answer || '';
+  const modelAnswer = document.getElementById('modelanswer');
+  modelAnswer.textContent = status.model_answer || '';
+  if (status.model_running) modelAnswer.scrollTop = modelAnswer.scrollHeight;
+  const seed = document.getElementById('seed');
+  if (document.activeElement !== seed) seed.value = status.scene_seed;
+  document.getElementById('scenestatus').textContent =
+    'scene seed ' + status.scene_seed + ' · ' + Object.entries(status.cubes || {})
+      .map(([name, pixel]) => name + ' [' + pixel[0] + ',' + pixel[1] + ']').join(' · ');
   const progress = document.getElementById('calprogress');
   progress.max = status.poses || 16;
   progress.value = (status.clicks || []).length;
@@ -2169,6 +2195,10 @@ document.getElementById('retract').onclick = () => post('/retract');
 document.getElementById('home').onclick = () => post('/home');
 document.getElementById('reveal').onclick = () => post('/reveal');
 document.getElementById('reset').onclick = () => post('/reset');
+document.getElementById('resetscene').onclick = () => post('/reset_scene');
+document.getElementById('setseed').onclick = () => post('/seed', {
+  seed: Number(document.getElementById('seed').value),
+});
 // the frame is a live feed: fetch it as a blob so the swap does not flash, and keep the
 // last one on screen if a fetch fails
 let frameUrl = null;
