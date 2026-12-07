@@ -85,7 +85,10 @@ class VlmPolicy:
 
         text = self.processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=False)
         inputs = self.processor(text=[text], images=list(images), return_tensors="pt").to(self.device)
-        streamer = TextIteratorStreamer(self.tokenizer, skip_prompt=True, skip_special_tokens=True)
+        # `[THINK]` and `[/THINK]` are special tokens in the Ministral tokenizer, so
+        # skip_special_tokens=True would drop the whole reasoning delimiter and leave
+        # only its body. Keep special tokens and remove the template's own markers.
+        streamer = TextIteratorStreamer(self.tokenizer, skip_prompt=True, skip_special_tokens=False)
         budget = self.max_new_tokens if max_new_tokens is None else int(max_new_tokens)
         options = dict(max_new_tokens=budget, do_sample=bool(do_sample), streamer=streamer)
         if do_sample:
@@ -99,7 +102,11 @@ class VlmPolicy:
             if on_token is not None:
                 on_token(piece)
         worker.join()
-        return "".join(pieces)
+        answer = "".join(pieces)
+        for marker in ("<s>", "</s>", "[INST]", "[/INST]",
+                       "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]"):
+            answer = answer.replace(marker, "")
+        return answer
 
     # --- one command, out of the alphabet ---------------------------------------------
     def alphabet(self):

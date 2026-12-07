@@ -75,11 +75,11 @@ def main() -> None:
 
         if "[THINK]" in answer and "[/THINK]" in answer:
             think += 1
-        if parsed.ok:
+        if parsed.usable:
             json_ok += 1
-        if parsed.ok and label.ok and parsed.primitive.action == label.primitive.action:
+        if parsed.usable and label.usable and parsed.primitive.action == label.primitive.action:
             action_ok += 1
-        if (parsed.ok and label.ok and parsed.primitive.object is not None
+        if (parsed.usable and label.usable and parsed.primitive.object is not None
                 and label.primitive.object is not None):
             errors.append(float(np.hypot(
                 parsed.primitive.object[0] - label.primitive.object[0],
