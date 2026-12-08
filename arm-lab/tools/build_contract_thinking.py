@@ -1,9 +1,12 @@
 """Build the first 500 rows of the thinking contract set.
 
 Each scene is a varied pointing-style tabletop: cube/slab/prism/cylinder, six colours,
-three sizes, an open box, jittered camera and a sampled arm pose. The first assistant
-turn carries a prose scene description and a plan; later turns carry the updated scene
-and the remaining plan. No pixel, distance or joint angle goes in the think block.
+three sizes, an open box, jittered camera and a sampled arm pose. Every scene teaches
+pick/touch/go with both the bench wording ("pick the ...", "go the ...") and the older
+one ("grab", "hover over"), plus the four push directions the bench uses (left, right,
+near, far). The first assistant turn carries a prose scene description and a plan;
+later turns carry the updated scene and the remaining plan. No pixel, distance or joint
+angle goes in the think block.
 
     ./.venv/bin/python tools/build_contract_thinking.py
 
@@ -38,7 +41,6 @@ TRAIN_SEED = 9000
 VAL_SEED = 9200
 TRAIN_ROWS = 444
 VAL_ROWS = 56
-DIRECTIONS = ("left", "right")
 
 
 def fixed_tip(arm, q) -> np.ndarray:
@@ -150,9 +152,14 @@ def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
                        float(joints[4]), "control: camera ready")
     rows = []
 
+    # The bench and the lab ask with short verbs ("pick", "go", "touch", "push");
+    # the earlier rows only taught "grab" and "hover over", so the model answered
+    # pick on "go the ..." tasks. Both wordings are in the set now.
     for action, task, plan in (
+        ("pick", f"pick the {target}", f"Pick the {target} and lift it clear."),
         ("pick", f"grab the {target}", f"Pick the {target} and lift it clear."),
         ("touch", f"touch the {target}", f"Move down and touch the {target}."),
+        ("go", f"go the {target}", f"Move above the {target} and hover there."),
         ("go", f"hover over the {target}", f"Hover over the {target}."),
     ):
         rows.append({"seed": seed, "messages": [
@@ -161,15 +168,22 @@ def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
             assistant(scene_text, plan, action, u=target_pixel[0], v=target_pixel[1]),
         ]})
 
-    # One camera-relative push.
+    # The four push directions the bench uses, in the camera's own frame: right and
+    # left along the picture's x axis, near toward the camera and far away from it.
     eye, rotation, _ = scene.camera_frame("front")
     right = rotation[:, 0].copy()
     right[2] = 0.0
     right /= np.linalg.norm(right)
-    direction = DIRECTIONS[seed % len(DIRECTIONS)]
-    toward_world = target_world + (right if direction == "right" else -right) * 0.06
-    toward = scene.project(np.array([toward_world]), name="front", size=SIZE)[0]
-    if np.isfinite(toward).all() and 0 <= toward[0] < SIZE and 0 <= toward[1] < SIZE:
+    to_eye = eye - target_world
+    to_eye[2] = 0.0
+    to_eye /= np.linalg.norm(to_eye)
+    vectors = {"left": -right, "right": right, "near": to_eye, "far": -to_eye}
+    for direction, vector in vectors.items():
+        toward_world = target_world + vector * 0.06
+        toward = scene.project(np.array([toward_world]), name="front", size=SIZE)[0]
+        if not (np.isfinite(toward).all()
+                and 0 <= toward[0] < SIZE and 0 <= toward[1] < SIZE):
+            continue
         rows.append({"seed": seed, "messages": [
             {"role": "system", "content": [{"type": "text", "text": SYSTEM}]},
             user(first_rel, f"push the {target} {direction}", state),

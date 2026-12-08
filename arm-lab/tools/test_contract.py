@@ -96,28 +96,33 @@ def ask(policy, image: Image.Image, task: str, state: dict, think: bool = True) 
     return policy([image], conversation, max_new_tokens=512 if think else 96)
 
 
-def reachable_only(lab: LabClient, tasks: list[dict]) -> list[dict]:
-    """Keep the tasks the arm could do with the simulator's own pixels.
+def reachable_tasks(lab: LabClient, tasks: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split the tasks into the ones the arm can plan and the ones it cannot.
 
-    A push whose start lies outside the workspace fails every controller, so scoring a
-    model on it measures the bench, not the model.
+    Two seed-2 green pushes are refused by the controller even from the true pixels,
+    so the old default scored them as model failures. A task the arm cannot plan is
+    not the model's.
     """
-    kept = []
+    kept, dropped = [], []
     for item in tasks:
+        if item["action"] != "push":
+            kept.append(item)
+            continue
         cubes = lab.state().get("cubes", {})
         if item["colour"] not in cubes:
+            dropped.append(item)
             continue
         object_pixel = cubes[item["colour"]]
         toward = lab._post("/toward", {"u": object_pixel[0], "v": object_pixel[1],
                                        "direction": item["direction"]}).get("toward")
         if toward is None:
+            dropped.append(item)
             continue
         plan = lab._post("/plan", {"primitive": {"action": "push",
                                                  "object": object_pixel,
                                                  "toward": toward}})
-        if plan.get("ok"):
-            kept.append(item)
-    return kept
+        (kept if plan.get("ok") else dropped).append(item)
+    return kept, dropped
 
 
 def summarise(rows: list[dict]) -> dict:
@@ -164,8 +169,10 @@ def main() -> None:
     tasks = batch()
     if args.kind == "push":
         tasks = [item for item in tasks if item["action"] == "push"]
-        tasks = reachable_only(lab, tasks)
-        print(f"{len(tasks)} of the push tasks are reachable with true pixels", flush=True)
+    tasks, dropped = reachable_tasks(lab, tasks)
+    if dropped:
+        print(f"{len(dropped)} of {len(dropped) + len(tasks)} tasks are unreachable "
+              f"with true pixels: {', '.join(item['task'] for item in dropped)}", flush=True)
     tasks = tasks[: args.trials]
     rows = []
     for index, item in enumerate(tasks):
