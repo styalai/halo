@@ -141,7 +141,7 @@ def answer_logprob(policy, image: Image.Image, conversation: list[dict],
                                                 tokenize=False)
     prompt = processor(text=[prompt_text], images=[image], return_tensors="pt")
     answer_ids = policy.tokenizer(answer, add_special_tokens=False,
-                                  return_tensors="pt")["input_ids"]
+                                  return_tensors="pt")["input_ids"].to(policy.device)
     input_ids = torch.cat([prompt["input_ids"], answer_ids], dim=1).to(policy.device)
     attention = torch.ones_like(input_ids)
     extra = {key: value.to(policy.device) for key, value in prompt.items()
@@ -253,8 +253,11 @@ def main() -> None:
                 loss.backward()
                 grad_norm = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0))
                 optimizer.step()
-            print(f"step {step + 1}/{args.steps} loss {float(loss) if loss_terms else 0:.4f} "
-                  f"reward {np.mean(all_rewards):.3f} grad {grad_norm}", flush=True)
+            print(f"step {step + 1}/{args.steps} "
+                  f"loss {float(loss) if loss_terms else 0:.4f} "
+                  f"reward {np.mean(all_rewards):.3f} grad {grad_norm} "
+                  f"task {batch[0]['messages'][1]['content'][-1]['text'].splitlines()[0]}",
+                  flush=True)
             policy.model.save_pretrained(out / f"step-{step + 1}")
         policy.model.save_pretrained(out / "final")
     finally:
