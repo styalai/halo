@@ -95,30 +95,34 @@ class RolloutPool:
 # --- the reward ----------------------------------------------------------------------------
 
 def reward(primitive, result: dict, wanted: str, answer: str) -> float:
-    """One point for a complete pass, zero otherwise.
+    """One point for a complete pass; a small distance signal for a correct-action miss.
 
-    No credit for a valid JSON, a think block, a near miss or a wrong action: those
-    moved the previous run's scene description and pixels away from the image without
-    making the arm succeed.
+    A pure pass/fail reward left every group at the same score — six passes or six
+    failures — so no step had variance and nothing trained. The miss term keeps the
+    pass at 1.0 and pays at most 0.25, only when the action is the one the instruction
+    asked for; a wrong action or an unparsable answer still earns zero.
     """
     if primitive is None or primitive["action"] != wanted:
         return 0.0
     action = primitive["action"]
     if action == "go":
         return 0.0 if "short of that point" in str(result.get("message", "")) else 1.0
+    near = result.get("contact_mm")
     if action == "touch":
-        near = result.get("contact_mm")
-        return 1.0 if near is not None and near <= 28.0 else 0.0
+        if near is not None and near <= 28.0:
+            return 1.0
+        return 0.25 * float(np.exp(-near / 15.0)) if near is not None else 0.0
     if action == "pick":
-        near = result.get("contact_mm")
         closed = result.get("closed_pct")
-        return 1.0 if (near is not None and near <= 12.0
-                       and closed is not None and 30.0 <= closed < 90.0) else 0.0
+        if near is not None and near <= 12.0 and closed is not None and 30.0 <= closed < 90.0:
+            return 1.0
+        return 0.25 * float(np.exp(-near / 15.0)) if near is not None else 0.0
     if action == "push":
         moved = result.get("push_moved_mm")
         off = result.get("push_off_mm")
-        return 1.0 if (moved is not None and moved >= 10.0
-                       and (off is None or off <= 10.0)) else 0.0
+        if moved is not None and moved >= 10.0 and (off is None or off <= 10.0):
+            return 1.0
+        return 0.25 * float(np.exp(-off / 15.0)) if off is not None else 0.0
     return 0.0
 
 
