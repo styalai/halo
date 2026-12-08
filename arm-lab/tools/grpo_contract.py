@@ -206,7 +206,8 @@ def main() -> None:
         for step in range(args.steps):
             random.Random(args.seed + step).shuffle(prompts)
             batch = prompts[: max(1, args.prompts // max(1, args.steps))]
-            loss_terms, all_rewards, grad_norm = [], [], None
+            loss_total, updates, all_rewards, grad_norm = 0.0, 0, [], None
+            optimizer.zero_grad()
             for row in batch:
                 messages = row["messages"]
                 image_path = next(part["image"] for part in messages[1]["content"]
@@ -239,18 +240,20 @@ def main() -> None:
                     if abs(advantage) < 1e-9:
                         continue
                     logprob = answer_logprob(policy, image, conversation, answer)
-                    loss_terms.append(-advantage * logprob)
+                    # Backward per completion: holding six graphs until the step end
+                    # exhausted a 95 GiB card by step 7.
+                    (-advantage * logprob).backward()
+                    loss_total += float(-advantage * logprob)
+                    updates += 1
                 if args.smoke:
                     print("answers", answers, flush=True)
                     print("rewards", rewards, "adv", advantages, flush=True)
-            if loss_terms:
-                loss = torch.stack(loss_terms).mean()
-                optimizer.zero_grad()
-                loss.backward()
+            if updates:
                 grad_norm = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0))
                 optimizer.step()
+                optimizer.zero_grad()
             print(f"step {step + 1}/{args.steps} "
-                  f"loss {float(loss) if loss_terms else 0:.4f} "
+                  f"loss {loss_total / max(1, updates):.4f} "
                   f"reward {np.mean(all_rewards):.3f} grad {grad_norm} "
                   f"task {batch[0]['messages'][1]['content'][-1]['text'].splitlines()[0]}",
                   flush=True)
