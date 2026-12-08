@@ -203,21 +203,23 @@ def run_task(lab: LabClient, seed: int, index: int, total: int, item: dict,
     return row
 
 
-def run_seed(seed: int, labs: list[LabClient], policy, args,
-             out: Path) -> list[dict]:
-    """Answer and execute the full task batch on one scene seed, tasks across labs."""
-    states = [prepare(lab, seed) for lab in labs]
+def prepare_context(lab: LabClient, seed: int, args) -> tuple[dict, Image.Image, list[dict]]:
+    """The reset state, frame and task list for one scene seed, captured before any arm work."""
+    state = prepare(lab, seed)
     tasks = batch()
     if args.kind == "push":
         tasks = [item for item in tasks if item["action"] == "push"]
-        tasks, dropped = reachable_tasks(labs[0], tasks)
+        tasks, dropped = reachable_tasks(lab, tasks)
         print(f"seed {seed}: {len(tasks)} push tasks reachable, "
               f"{len(dropped)} dropped", flush=True)
     tasks = tasks[: args.trials]
-    # One reset frame serves every task on this seed: every lab stands at the same seed,
-    # pose and camera, so only the instruction text differs.
-    state = states[0]
-    image = labs[0].frame()
+    return state, lab.frame(), tasks
+
+
+def answers_for(context: tuple[dict, Image.Image, list[dict]], policy,
+                args) -> list[str]:
+    """Answer a seed's tasks, batched many prompts per forward."""
+    state, image, tasks = context
     joints = np.asarray(state["joints"], dtype=float)
     grip = float(state.get("grip") or 0.0)
     roll = float(state.get("roll") or 0.0)
@@ -240,7 +242,15 @@ def run_seed(seed: int, labs: list[LabClient], policy, args,
                              max_new_tokens=96)
         for index, text in zip(retry, texts):
             answers[index] = text
+    return answers
 
+
+def execute_seed(seed: int, context: tuple[dict, Image.Image, list[dict]],
+                 answers: list[str], labs: list[LabClient], out: Path) -> list[dict]:
+    """Run one seed's answered tasks, spread across the labs in parallel."""
+    _state, image, tasks = context
+    for lab in labs:
+        lab._post("/seed", {"seed": int(seed)})
     rows: list[dict | None] = [None] * len(tasks)
     assignments: list[list[tuple[int, dict, str]]] = [[] for _ in labs]
     for index, (item, answer) in enumerate(zip(tasks, answers)):
@@ -258,8 +268,6 @@ def run_seed(seed: int, labs: list[LabClient], policy, args,
     for thread in threads:
         thread.join()
     return [row for row in rows if row is not None]
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trials", type=int, default=24,
@@ -277,7 +285,7 @@ def main() -> None:
     parser.add_argument("--adapter", default="styal/visual-pointing-lora-v3")
     parser.add_argument("--out", default=str(OUT))
     parser.add_argument("--device", default=None)
-    parser.add_argument("--batch", type=int, default=8,
+    parser.add_argument("--batch", type=int, default=16,
                         help="prompts per model forward; 1 falls back to one at a time")
     parser.add_argument("--no-think", dest="think", action="store_false",
                         help="skip the thinking block the lab asks for on the first decision")
@@ -296,13 +304,24 @@ def main() -> None:
     print(f"{len(labs)} lab(s), {len(seeds)} seed(s): " + ", ".join(urls), flush=True)
 
     policy = VlmPolicy(args.adapter, device=device, max_new_tokens=96)
+    contexts = [(seed,) + prepare_context(labs[0], seed, args) for seed in seeds]
+    answers = answers_for(contexts[0][1:], policy, args)
     all_rows: list[dict] = []
     per_seed: dict[int, dict] = {}
-    for seed in seeds:
-        rows = run_seed(seed, labs, policy, args, out)
-        per_seed[seed] = summarise(rows)
-        print(f"seed {seed}: {per_seed[seed]}", flush=True)
-        all_rows.extend(rows)
+    # GPU and labs overlap: while one seed's tasks run on the four labs, the next
+    # seed's answers are generated in one batched forward.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        for position, (seed, state, image, tasks) in enumerate(contexts):
+            future = executor.submit(execute_seed, seed, (state, image, tasks),
+                                     answers, labs, out)
+            if position + 1 < len(contexts):
+                answers = answers_for(contexts[position + 1][1:], policy, args)
+            rows = future.result()
+            per_seed[seed] = summarise(rows)
+            print(f"seed {seed}: {per_seed[seed]}", flush=True)
+            all_rows.extend(rows)
 
     summary = summarise(all_rows)
     (out / "rows.json").write_text(json.dumps(
