@@ -5,10 +5,11 @@
 #       --adapter_dir styal/pointing-halo-sft-v3exact --output_dir /tmp/merged
 #
 # Then this config trains on styal/pointing-contract-thinking, mounted at /data.
-# 444 train rows at batch 8 is 56 steps an epoch; three epochs is 168 steps.
+# 900 train rows at batch 8 is 113 steps an epoch; three epochs is 339 steps.
+# The learning rate is 3e-5 rather than 5e-5 because the first runs spiked grad norm.
 #
 #   cd /data && halo launch sft /workspace/arm-lab/configs/halo-sft-contract-thinking.yaml \
-#       -- --model_name_or_path=/tmp/merged --max_steps=168 \
+#       -- --model_name_or_path=/tmp/merged --max_steps=339 \
 #          --push_to_hub=true --hub_model_id=styal/pointing-halo-contract-thinking
 
 # --- Model ---
@@ -37,9 +38,9 @@ per_device_eval_batch_size: 2
 gradient_accumulation_steps: 2
 num_train_epochs: 3.0
 gradient_checkpointing: false
-learning_rate: 5.0e-05
+learning_rate: 3.0e-05
 lr_scheduler_type: cosine
-warmup_steps: 10
+warmup_steps: 20
 
 # --- Sequence length and packing ---
 max_length: 2048

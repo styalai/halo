@@ -2059,7 +2059,19 @@ PAGE = """<!doctype html>
   <div id="msg"></div>
   <div id="how" class="k"></div>
   <h1>model</h1>
-  <input id="modeltask" type="text" placeholder="instruction" value="grab the red cube">
+  <input id="modeltask" type="text" placeholder="instruction" value="pick the red cube">
+  <select id="modelform">
+    <option value="">choose a training form…</option>
+    <option value="pick">pick the …</option>
+    <option value="grab">grab the …</option>
+    <option value="touch">touch the …</option>
+    <option value="go">go the …</option>
+    <option value="hover over">hover over the …</option>
+    <option value="push left">push the … left</option>
+    <option value="push right">push the … right</option>
+    <option value="push near">push the … near</option>
+    <option value="push far">push the … far</option>
+  </select>
   <input id="modelpath" type="text" placeholder="model or adapter"
          value="styal/pointing-halo-contract-thinking-merged">
   <div id="modelrow">
@@ -2240,7 +2252,20 @@ img.addEventListener('click', e => {
                   u: (e.clientX - rect.left) / rect.width * 640,
                   v: (e.clientY - rect.top) / rect.height * 640});
 });
-['modeltask', 'modelpath', 'modelmode', 'modelintent'].forEach(id => {
+document.getElementById('modelform').onchange = () => {
+  const form = document.getElementById('modelform').value;
+  if (!form) return;
+  const task = document.getElementById('modeltask');
+  const text = task.value.trim() || 'red cube';
+  const match = text.match(/^(pick|grab|touch|go|hover over|push)\\s+(?:the\\s+)?(.*)$/);
+  let object = match ? match[2] : text;
+  object = object.replace(/\\s+(left|right|near|far)$/, '');
+  task.value = form.startsWith('push')
+    ? 'push the ' + object + ' ' + form.split(' ')[1]
+    : form + ' the ' + object;
+  modelEdited = true;
+};
+['modeltask', 'modelform', 'modelpath', 'modelmode', 'modelintent'].forEach(id => {
   const field = document.getElementById(id);
   field.addEventListener('input', () => { modelEdited = true; });
   field.addEventListener('change', () => { modelEdited = true; });

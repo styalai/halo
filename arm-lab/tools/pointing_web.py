@@ -30,19 +30,28 @@ from vla.primitives import messages, parse_primitive
 SIZE = 640
 
 
+HISTORY: list[dict] = []
+
+
 def ask(image: Image.Image, task: str):
     # The uploaded-image page has no live arm state; the contract prompt still carries
-    # a state line, so pass a neutral one rather than dropping the trained format.
-    conversation = messages(
-        task, np.zeros(5, dtype=float), 0.0, 0.0,
-        "website: uploaded image", think=False,
-    )
+    # a state line, so pass a neutral one rather than dropping the trained format. The
+    # history is what separates the first decision (think block) from later ones
+    # (JSON only), exactly as the training rows do.
+    base = messages(task, np.zeros(5, dtype=float), 0.0, 0.0,
+                    "website: uploaded image", think=False)
+    user_text = base[1]["content"][-1]["text"]
     with LOCK:
-        answer = POLICY([image], conversation)
-    parsed = parse_primitive(answer)
-    if not parsed.usable:
-        raise ValueError("the model did not return a usable action: "
-                         + (parsed.error or answer.strip()[:200]))
+        answer = POLICY([image], [base[0]] + HISTORY + [base[1]])
+        parsed = parse_primitive(answer)
+        if not parsed.usable:
+            raise ValueError("the model did not return a usable action: "
+                             + (parsed.error or answer.strip()[:200]))
+        HISTORY.extend([
+            {"role": "user", "content": [{"type": "text", "text": user_text}]},
+            {"role": "assistant", "content": [{"type": "text", "text": answer}]},
+        ])
+        del HISTORY[:-6]
     return parsed.primitive, answer
 
 
@@ -86,9 +95,24 @@ PAGE = """<!doctype html>
   <label>image</label>
   <input id="file" type="file" accept="image/*">
   <button id="armframe">use current arm camera</button>
+  <label>form</label>
+  <select id="form">
+    <option value="">choose a training form…</option>
+    <option value="pick">pick the …</option>
+    <option value="grab">grab the …</option>
+    <option value="touch">touch the …</option>
+    <option value="go">go the …</option>
+    <option value="hover over">hover over the …</option>
+    <option value="push left">push the … left</option>
+    <option value="push right">push the … right</option>
+    <option value="push near">push the … near</option>
+    <option value="push far">push the … far</option>
+  </select>
   <label>what should the robot do?</label>
-  <input id="task" type="text" value="grab the red cube">
+  <input id="task" type="text" value="pick the red cube">
   <button id="go">ask</button>
+  <button id="continue">continue with the plan</button>
+  <button id="newepisode">new episode</button>
   <div id="status" class="row"></div>
   <div id="coords" class="row"></div>
   <div id="answer"></div>
@@ -114,6 +138,25 @@ file.onchange = () => {
     answer.textContent = '';
   };
   reader.readAsDataURL(f);
+};
+document.getElementById('form').onchange = () => {
+  const form = document.getElementById('form').value;
+  if (!form) return;
+  const task = document.getElementById('task');
+  const text = task.value.trim() || 'red cube';
+  const match = text.match(/^(pick|grab|touch|go|hover over|push)\\s+(?:the\\s+)?(.*)$/);
+  let object = match ? match[2] : text;
+  object = object.replace(/\\s+(left|right|near|far)$/, '');
+  task.value = form.startsWith('push')
+    ? 'push the ' + object + ' ' + form.split(' ')[1]
+    : form + ' the ' + object;
+};
+document.getElementById('continue').onclick = () => {
+  document.getElementById('task').value = 'continue with the plan';
+};
+document.getElementById('newepisode').onclick = async () => {
+  await fetch('/new', {method: 'POST', body: '{}'});
+  status.textContent = 'new episode: the next ask is a first decision';
 };
 document.getElementById('armframe').onclick = async () => {
   status.textContent = 'fetching the arm camera ...';
@@ -207,6 +250,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
+        if self.path.startswith("/new"):
+            with LOCK:
+                HISTORY.clear()
+            self._send(json.dumps({"ok": True}).encode())
+            return
         try:
             raw = body["image"].split(",", 1)[1]
             image = Image.open(BytesIO(base64.b64decode(raw))).convert("RGB")

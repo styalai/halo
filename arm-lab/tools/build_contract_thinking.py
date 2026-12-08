@@ -39,8 +39,8 @@ SIZE = 640
 OUT = Path(__file__).resolve().parents[1] / "data" / "pointing-contract-thinking"
 TRAIN_SEED = 9000
 VAL_SEED = 9200
-TRAIN_ROWS = 444
-VAL_ROWS = 56
+TRAIN_ROWS = 900
+VAL_ROWS = 100
 
 
 def fixed_tip(arm, q) -> np.ndarray:
@@ -208,31 +208,56 @@ def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
         assistant(scene_text, jaw_plan, "jaw", closed=closed, rotation=rotation_deg),
     ]})
 
-    # Pick then place: render the held object above the box for the second turn.
+    # Pick then place, twice: two turns per episode and only the first one thinks.
+    # The second episode runs from the same pristine scene, so its first frame is the
+    # first frame again; only the held object above the box differs.
+    LATER = ("continue with the plan", "keep going", "do the next step",
+             "finish the plan")
+    PUT = ("put the {} in the box", "place the {} in the box",
+           "move the {} into the box")
+    pristine = []
+    for prop in shown:
+        body = scene._body(props.name_of(prop["shape"], prop["colour"]))
+        pristine.append((body, scene.data.mocap_pos[
+            scene.model.body_mocapid[body]].copy()))
+
+    def restore() -> None:
+        for body, position in pristine:
+            scene.data.mocap_pos[scene.model.body_mocapid[body]] = position
+        scene.set_joints(np.asarray(joints, dtype=float), float(grip))
+        mujoco.mj_forward(scene.model, scene.data)
+
     place_world = box_world + np.array([0.0, 0.0, 0.07])
-    place_q, place_residual = solve_fixed(arm, place_world, np.asarray(q, dtype=float))
-    place_pixel = scene.project(np.array([place_world]), name="front", size=SIZE)[0]
-    if (place_residual <= 0.020 and np.isfinite(place_pixel).all()
-            and 0 <= place_pixel[0] < SIZE and 0 <= place_pixel[1] < SIZE):
-        plan = f"Pick the {target} and place it in the box."
+    for number, (prop, _world, pixel) in enumerate(visible_props[:2]):
+        restore()
+        place_q, place_residual = solve_fixed(arm, place_world,
+                                              np.asarray(q, dtype=float))
+        place_pixel = scene.project(np.array([place_world]), name="front",
+                                    size=SIZE)[0]
+        if not (place_residual <= 0.020 and np.isfinite(place_pixel).all()
+                and 0 <= place_pixel[0] < SIZE and 0 <= place_pixel[1] < SIZE):
+            continue
+        name = object_name(prop)
+        task = PUT[(seed + number) % len(PUT)].format(name)
         head = [
             {"role": "system", "content": [{"type": "text", "text": SYSTEM}]},
-            user(first_rel, f"put the {target} in the box", state),
-            assistant(scene_text, plan, "pick",
-                      u=target_pixel[0], v=target_pixel[1]),
+            user(first_rel, task, state),
+            assistant(scene_text, f"Pick the {name} and place it in the box.",
+                      "pick", u=pixel[0], v=pixel[1]),
         ]
         scene.set_joints(place_q, 1.0)
-        body = scene._body(props.name_of(target_prop["shape"], target_prop["colour"]))
+        body = scene._body(props.name_of(prop["shape"], prop["colour"]))
         scene.data.mocap_pos[scene.model.body_mocapid[body]] = place_world
         mujoco.mj_forward(scene.model, scene.data)
         second = Image.fromarray(scene.render(size=SIZE, axes=True))
-        second_path = images / f"seed-{seed:04d}-b.jpg"
+        letter = "b" if number == 0 else "c"
+        second_path = images / f"seed-{seed:04d}-{letter}.jpg"
         second.save(second_path, quality=90)
-        second_rel = f"{mount}/images/{second_path.name}"
         held_state = state_line(np.asarray(place_q, dtype=float), 1.0,
                                 float(place_q[4]),
-                                f"holding the {target} above the box, jaws closed")
-        head.append(user(second_rel, "continue with the plan", held_state))
+                                f"holding the {name} above the box, jaws closed")
+        head.append(user(f"{mount}/images/{second_path.name}",
+                         LATER[(seed + number) % len(LATER)], held_state))
         head.append(assistant_plain("place", u=place_pixel[0], v=place_pixel[1]))
         rows.append({"seed": seed, "messages": head})
 
