@@ -312,7 +312,7 @@ def main() -> None:
 
     policy = VlmPolicy(args.adapter, device=device, max_new_tokens=96)
     contexts = [(seed,) + prepare_context(labs[0], seed, args) for seed in seeds]
-    PROGRESS["total"] = sum(len(context[2]) for context in contexts)
+    PROGRESS["total"] = sum(len(context[3]) for context in contexts)
     answers = answers_for(contexts[0][1:], policy, args)
     all_rows: list[dict] = []
     per_seed: dict[int, dict] = {}
