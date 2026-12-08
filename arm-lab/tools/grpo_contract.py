@@ -147,7 +147,9 @@ def answer_logprob(policy, image: Image.Image, conversation: list[dict],
     answer_logits = logits[:, prompt_len - 1:-1]
     logprobs = torch.log_softmax(answer_logits, dim=-1)
     picked = logprobs.gather(-1, answer_ids.to(policy.device).unsqueeze(-1)).squeeze(-1)
-    return picked.sum()
+    # Mean per token, not the sum: a 200-token answer summed gave grad norms in the
+    # thousands and made the clip, not the advantage, set the step size.
+    return picked.mean()
 
 
 # --- training ------------------------------------------------------------------------------
