@@ -16,7 +16,13 @@ for it on a fixed batch of tasks, executes what parses, and reports how often th
 was usable and how often the action then passed its measured test.
 
     ./.venv/bin/python tools/test_contract.py --trials 12
+    ./.venv/bin/python tools/test_contract.py --labs \
+        http://127.0.0.1:8092,http://127.0.0.1:8093,http://127.0.0.1:8094,http://127.0.0.1:8095
     open data/contract-test/index.html
+
+With several labs the answers are computed once from the first lab's reset frame, then
+the tasks execute in parallel, one lab each. Start each lab with its own lock file:
+`ARM_LAB_LOCK=/tmp/arm_lab_<port>.pid python tools/calib_lab.py --port <port>`.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ import argparse
 import html
 import json
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -142,6 +149,58 @@ def summarise(rows: list[dict]) -> dict:
             "success_pct": round(100.0 * good / len(scored), 1) if scored else 0.0}
 
 
+def prepare(lab: LabClient) -> dict:
+    """Load the saved camera, control mode, and the reset pose the loop starts from."""
+    state = lab.state()
+    if not state.get("solved"):
+        lab._post("/loadcamera", {})
+        state = lab.state()
+    if state.get("mode") != "control":
+        lab._post("/mode", {"mode": "control"})
+        state = lab.state()
+    lab.reset_scene()
+    time.sleep(1.0)
+    return lab.state()
+
+
+def run_task(lab: LabClient, index: int, item: dict, answer: str,
+             image: Image.Image, out: Path) -> dict:
+    """Execute one answered task on this lab and return its row."""
+    lab.reset_scene()
+    time.sleep(1.0)
+    state = lab.state()
+    parsed = parse_primitive(answer)
+    row = {"index": index, **item, "answer": answer.strip()[:200],
+           "usable": parsed.usable, "error": parsed.error,
+           "truth": state.get("cubes"), "state": state,
+           "primitive": None, "result": None, "success": None}
+    print(f"\n{index + 1:2d} {item['task']!r}", flush=True)
+    print(f"   answer {answer.strip()[:120]!r}", flush=True)
+    if parsed.usable:
+        primitive = parsed.primitive.as_object()
+        row["primitive"] = primitive
+        if item["action"] == "push":
+            row["side"] = side_of(primitive["object"], primitive.get("toward"))
+            row["side_ok"] = row["side"] == item.get("direction")
+        result = act_best(lab, primitive["action"], primitive["object"][0],
+                          primitive["object"][1], primitive.get("toward"))
+        row["result"] = result
+        row["success"] = passed(result, primitive["action"])
+        row["unreachable"] = UNREACHABLE in str(result.get("message") or "")
+        if item["action"] == "push":
+            row["success"] = bool(row["success"] and row.get("side_ok"))
+        print(f"   {primitive} -> {result.get('message')} "
+              f"({'pass' if row['success'] else 'fail'}"
+              f"{', unreachable' if row['unreachable'] else ''})", flush=True)
+    else:
+        row["success"] = False
+        row["unreachable"] = False
+        print(f"   not usable: {parsed.error}", flush=True)
+    row["image"] = f"trial-{index + 1:02d}.jpg"
+    image.save(out / row["image"], quality=90)
+    return row
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trials", type=int, default=24,
@@ -149,6 +208,9 @@ def main() -> None:
     parser.add_argument("--kind", choices=("all", "push"), default="all",
                         help="all: touch, pick and go; push: the four directions only")
     parser.add_argument("--lab", default="http://127.0.0.1:8092")
+    parser.add_argument("--labs", default="",
+                        help="comma-separated lab URLs; tasks run in parallel, one per lab. "
+                             "Answers are computed once from the first lab's reset frame.")
     parser.add_argument("--model", default="mistralai/Ministral-3-3B-Reasoning-2512")
     parser.add_argument("--adapter", default="styal/visual-pointing-lora-v3")
     parser.add_argument("--out", default=str(OUT))
@@ -164,69 +226,53 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    lab = LabClient(args.lab)
-    state = lab.state()
-    if not state.get("solved"):
-        lab._post("/loadcamera", {})
-        state = lab.state()
-    if state.get("mode") != "control":
-        lab._post("/mode", {"mode": "control"})
-        state = lab.state()
-    print(f"lab solved {state.get('solved')}, mode {state.get('mode')}", flush=True)
+    urls = [url.strip() for url in (args.labs or args.lab).split(",") if url.strip()]
+    labs = [LabClient(url) for url in urls]
+    states = [prepare(lab) for lab in labs]
+    print(f"{len(labs)} lab(s): " + ", ".join(
+        f"{url} solved={state.get('solved')} mode={state.get('mode')}"
+        for url, state in zip(urls, states)), flush=True)
 
     policy = VlmPolicy(args.adapter, device=device, max_new_tokens=96)
     tasks = batch()
     if args.kind == "push":
         tasks = [item for item in tasks if item["action"] == "push"]
-        tasks = reachable_tasks(lab, tasks)
+        tasks = reachable_tasks(labs[0], tasks)
         print(f"{len(tasks)} push tasks are reachable with true pixels", flush=True)
     tasks = tasks[: args.trials]
-    rows = []
-    for index, item in enumerate(tasks):
-        lab.reset_scene()
-        time.sleep(1.0)
-        state = lab.state()
-        image = lab.frame()
-        answer = ask(policy, image, item["task"], state, think=args.think)
-        parsed = parse_primitive(answer)
-        if args.think and not parsed.usable:
-            answer += "\n[retry without thinking]\n" + ask(policy, image, item["task"],
-                                                          state, think=False)
-            parsed = parse_primitive(answer.split("[retry without thinking]")[-1])
-        row = {"index": index, **item, "answer": answer.strip()[:200],
-               "usable": parsed.usable, "error": parsed.error,
-               "truth": state.get("cubes"), "state": state,
-               "primitive": None, "result": None, "success": None}
-        print(f"\n{index + 1:2d}/{len(tasks)} {item['task']!r}")
-        print(f"   answer {answer.strip()[:120]!r}")
-        if parsed.usable:
-            primitive = parsed.primitive.as_object()
-            row["primitive"] = primitive
-            if item["action"] == "push":
-                row["side"] = side_of(primitive["object"], primitive.get("toward"))
-                row["side_ok"] = row["side"] == item.get("direction")
-            result = act_best(lab, primitive["action"], primitive["object"][0],
-                              primitive["object"][1], primitive.get("toward"))
-            row["result"] = result
-            row["success"] = passed(result, primitive["action"])
-            row["unreachable"] = UNREACHABLE in str(result.get("message") or "")
-            if item["action"] == "push":
-                row["success"] = bool(row["success"] and row.get("side_ok"))
-            print(f"   {primitive} -> {result.get('message')} "
-                  f"({'pass' if row['success'] else 'fail'}"
-                  f"{', unreachable' if row['unreachable'] else ''})", flush=True)
-        else:
-            row["success"] = False
-            row["unreachable"] = False
-            print(f"   not usable: {parsed.error}", flush=True)
-        row["image"] = f"trial-{index + 1:02d}.jpg"
-        image.save(out / row["image"], quality=90)
-        rows.append(row)
 
-    summary = summarise(rows)
+    # One reset frame serves every task: each lab is at the same seed, pose and camera,
+    # so only the instruction text differs. Answer them all before touching the arm.
+    state = states[0]
+    image = labs[0].frame()
+    answers = []
+    for item in tasks:
+        answer = ask(policy, image, item["task"], state, think=args.think)
+        if args.think and not parse_primitive(answer).usable:
+            answer = ask(policy, image, item["task"], state, think=False)
+        answers.append(answer)
+
+    rows: list[dict | None] = [None] * len(tasks)
+    assignments: list[list[tuple[int, dict, str]]] = [[] for _ in labs]
+    for index, (item, answer) in enumerate(zip(tasks, answers)):
+        assignments[index % len(labs)].append((index, item, answer))
+
+    def worker(lab: LabClient, jobs: list[tuple[int, dict, str]]) -> None:
+        for index, item, answer in jobs:
+            rows[index] = run_task(lab, index, item, answer, image, out)
+
+    threads = [threading.Thread(target=worker, args=(lab, jobs))
+               for lab, jobs in zip(labs, assignments)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    ordered = [row for row in rows if row is not None]
+    summary = summarise(ordered)
     (out / "rows.json").write_text(json.dumps({"adapter": args.adapter, "summary": summary,
-                                               "rows": rows}, indent=1) + "\n")
-    (out / "index.html").write_text(page(rows, summary, args.adapter))
+                                               "rows": ordered}, indent=1) + "\n")
+    (out / "index.html").write_text(page(ordered, summary, args.adapter))
     print(f"\n{summary}", flush=True)
     print(f"open {out / 'index.html'}", flush=True)
 

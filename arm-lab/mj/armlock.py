@@ -12,7 +12,7 @@ import atexit
 import os
 from pathlib import Path
 
-LOCK = Path("/tmp/arm_lab_control.pid")
+LOCK = Path(os.environ.get("ARM_LAB_LOCK", "/tmp/arm_lab_control.pid"))
 
 
 class ArmBusy(RuntimeError):
