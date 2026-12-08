@@ -302,6 +302,10 @@ updated scene and the remaining plan. Pick→place episodes have two turns.
 
 Actions: `pick`, `place`, `touch`, `go`, `push`, `jaw`.
 
+Instructions cover both the bench wording (`pick the ...`, `go the ...`, `touch the ...`,
+`push the ... left/right/near/far`) and the older wording (`grab`, `hover over`), so the
+model does not bind an action to a single verb. Push rows are about a third of the set.
+
 The aim point is the fixed, non-moving jaw tip. Rows are kept only when that tip can
 reach the target.
 """
