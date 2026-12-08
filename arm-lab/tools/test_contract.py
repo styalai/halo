@@ -16,7 +16,7 @@ for it on a fixed batch of tasks, executes what parses, and reports how often th
 was usable and how often the action then passed its measured test.
 
     ./.venv/bin/python tools/test_contract.py --trials 12
-    ./.venv/bin/python tools/test_contract.py --labs \
+    ./.venv/bin/python tools/test_contract.py --seeds 2,3,4,8 --labs \
         http://127.0.0.1:8092,http://127.0.0.1:8093,http://127.0.0.1:8094,http://127.0.0.1:8095
     open data/contract-test/index.html
 
@@ -149,8 +149,10 @@ def summarise(rows: list[dict]) -> dict:
             "success_pct": round(100.0 * good / len(scored), 1) if scored else 0.0}
 
 
-def prepare(lab: LabClient) -> dict:
-    """Load the saved camera, control mode, and the reset pose the loop starts from."""
+def prepare(lab: LabClient, seed: int | None = None) -> dict:
+    """Move the lab to `seed`, load the saved camera, control mode and the reset pose."""
+    if seed is not None:
+        lab._post("/seed", {"seed": int(seed)})
     state = lab.state()
     if not state.get("solved"):
         lab._post("/loadcamera", {})
@@ -163,18 +165,18 @@ def prepare(lab: LabClient) -> dict:
     return lab.state()
 
 
-def run_task(lab: LabClient, index: int, item: dict, answer: str,
-             image: Image.Image, out: Path) -> dict:
+def run_task(lab: LabClient, seed: int, index: int, total: int, item: dict,
+             answer: str, image: Image.Image, out: Path) -> dict:
     """Execute one answered task on this lab and return its row."""
     lab.reset_scene()
     time.sleep(1.0)
     state = lab.state()
     parsed = parse_primitive(answer)
-    row = {"index": index, **item, "answer": answer.strip()[:200],
+    row = {"seed": seed, "index": index, **item, "answer": answer.strip()[:200],
            "usable": parsed.usable, "error": parsed.error,
            "truth": state.get("cubes"), "state": state,
            "primitive": None, "result": None, "success": None}
-    print(f"\n{index + 1:2d} {item['task']!r}", flush=True)
+    print(f"\nseed {seed} {index + 1:2d}/{total} {item['task']!r}", flush=True)
     print(f"   answer {answer.strip()[:120]!r}", flush=True)
     if parsed.usable:
         primitive = parsed.primitive.as_object()
@@ -196,53 +198,24 @@ def run_task(lab: LabClient, index: int, item: dict, answer: str,
         row["success"] = False
         row["unreachable"] = False
         print(f"   not usable: {parsed.error}", flush=True)
-    row["image"] = f"trial-{index + 1:02d}.jpg"
+    row["image"] = f"trial-s{seed}-{index + 1:02d}.jpg"
     image.save(out / row["image"], quality=90)
     return row
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trials", type=int, default=24,
-                        help="Number of tasks; the default runs the full 24-task contract.")
-    parser.add_argument("--kind", choices=("all", "push"), default="all",
-                        help="all: touch, pick and go; push: the four directions only")
-    parser.add_argument("--lab", default="http://127.0.0.1:8092")
-    parser.add_argument("--labs", default="",
-                        help="comma-separated lab URLs; tasks run in parallel, one per lab. "
-                             "Answers are computed once from the first lab's reset frame.")
-    parser.add_argument("--model", default="mistralai/Ministral-3-3B-Reasoning-2512")
-    parser.add_argument("--adapter", default="styal/visual-pointing-lora-v3")
-    parser.add_argument("--out", default=str(OUT))
-    parser.add_argument("--device", default=None)
-    parser.add_argument("--no-think", dest="think", action="store_false",
-                        help="skip the thinking block the lab asks for on the first decision")
-    args = parser.parse_args()
-    device = args.device
-    if device is None:
-        import torch
-
-        device = "cuda" if torch.cuda.is_available() else "mps"
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-
-    urls = [url.strip() for url in (args.labs or args.lab).split(",") if url.strip()]
-    labs = [LabClient(url) for url in urls]
-    states = [prepare(lab) for lab in labs]
-    print(f"{len(labs)} lab(s): " + ", ".join(
-        f"{url} solved={state.get('solved')} mode={state.get('mode')}"
-        for url, state in zip(urls, states)), flush=True)
-
-    policy = VlmPolicy(args.adapter, device=device, max_new_tokens=96)
+def run_seed(seed: int, labs: list[LabClient], policy, args,
+             out: Path) -> list[dict]:
+    """Answer and execute the full task batch on one scene seed, tasks across labs."""
+    states = [prepare(lab, seed) for lab in labs]
     tasks = batch()
     if args.kind == "push":
         tasks = [item for item in tasks if item["action"] == "push"]
-        tasks = reachable_tasks(labs[0], tasks)
-        print(f"{len(tasks)} push tasks are reachable with true pixels", flush=True)
+        tasks, dropped = reachable_tasks(labs[0], tasks)
+        print(f"seed {seed}: {len(tasks)} push tasks reachable, "
+              f"{len(dropped)} dropped", flush=True)
     tasks = tasks[: args.trials]
-
-    # One reset frame serves every task: each lab is at the same seed, pose and camera,
-    # so only the instruction text differs. Answer them all before touching the arm.
+    # One reset frame serves every task on this seed: every lab stands at the same seed,
+    # pose and camera, so only the instruction text differs.
     state = states[0]
     image = labs[0].frame()
     answers = []
@@ -259,7 +232,8 @@ def main() -> None:
 
     def worker(lab: LabClient, jobs: list[tuple[int, dict, str]]) -> None:
         for index, item, answer in jobs:
-            rows[index] = run_task(lab, index, item, answer, image, out)
+            rows[index] = run_task(lab, seed, index, len(tasks), item, answer,
+                                   image, out)
 
     threads = [threading.Thread(target=worker, args=(lab, jobs))
                for lab, jobs in zip(labs, assignments)]
@@ -267,12 +241,57 @@ def main() -> None:
         thread.start()
     for thread in threads:
         thread.join()
+    return [row for row in rows if row is not None]
 
-    ordered = [row for row in rows if row is not None]
-    summary = summarise(ordered)
-    (out / "rows.json").write_text(json.dumps({"adapter": args.adapter, "summary": summary,
-                                               "rows": ordered}, indent=1) + "\n")
-    (out / "index.html").write_text(page(ordered, summary, args.adapter))
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--trials", type=int, default=24,
+                        help="Number of tasks per seed; the default runs the full 24-task contract.")
+    parser.add_argument("--seeds", default="2,3,4,8",
+                        help="comma-separated scene seeds, one full batch each; 3, 4 and 8 "
+                             "have every cube within 1 mm of the fixed-tip reach")
+    parser.add_argument("--kind", choices=("all", "push"), default="all",
+                        help="all: touch, pick and go; push: the four directions only")
+    parser.add_argument("--lab", default="http://127.0.0.1:8092")
+    parser.add_argument("--labs", default="",
+                        help="comma-separated lab URLs; tasks run in parallel, one per lab. "
+                             "Answers are computed once per seed from the first lab's frame.")
+    parser.add_argument("--model", default="mistralai/Ministral-3-3B-Reasoning-2512")
+    parser.add_argument("--adapter", default="styal/visual-pointing-lora-v3")
+    parser.add_argument("--out", default=str(OUT))
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--no-think", dest="think", action="store_false",
+                        help="skip the thinking block the lab asks for on the first decision")
+    args = parser.parse_args()
+    device = args.device
+    if device is None:
+        import torch
+
+        device = "cuda" if torch.cuda.is_available() else "mps"
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    seeds = [int(seed) for seed in args.seeds.split(",") if seed.strip()]
+    urls = [url.strip() for url in (args.labs or args.lab).split(",") if url.strip()]
+    labs = [LabClient(url) for url in urls]
+    print(f"{len(labs)} lab(s), {len(seeds)} seed(s): " + ", ".join(urls), flush=True)
+
+    policy = VlmPolicy(args.adapter, device=device, max_new_tokens=96)
+    all_rows: list[dict] = []
+    per_seed: dict[int, dict] = {}
+    for seed in seeds:
+        rows = run_seed(seed, labs, policy, args, out)
+        per_seed[seed] = summarise(rows)
+        print(f"seed {seed}: {per_seed[seed]}", flush=True)
+        all_rows.extend(rows)
+
+    summary = summarise(all_rows)
+    (out / "rows.json").write_text(json.dumps(
+        {"adapter": args.adapter, "seeds": seeds, "summary": summary,
+         "per_seed": {str(seed): value for seed, value in per_seed.items()},
+         "rows": all_rows}, indent=1) + "\n")
+    (out / "index.html").write_text(page(all_rows, summary, args.adapter))
     print(f"\n{summary}", flush=True)
     print(f"open {out / 'index.html'}", flush=True)
 
