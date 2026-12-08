@@ -141,7 +141,7 @@ def answer_logprob(policy, image: Image.Image, conversation: list[dict],
                                                 tokenize=False)
     prompt = processor(text=[prompt_text], images=[image], return_tensors="pt")
     answer_ids = policy.tokenizer(answer, add_special_tokens=False,
-                                  return_tensors="pt")["input_ids"].to(policy.device)
+                                  return_tensors="pt")["input_ids"]
     input_ids = torch.cat([prompt["input_ids"], answer_ids], dim=1).to(policy.device)
     attention = torch.ones_like(input_ids)
     extra = {key: value.to(policy.device) for key, value in prompt.items()
@@ -151,7 +151,7 @@ def answer_logprob(policy, image: Image.Image, conversation: list[dict],
     prompt_len = int(prompt["input_ids"].shape[1])
     answer_logits = logits[:, prompt_len - 1:-1]
     logprobs = torch.log_softmax(answer_logits, dim=-1)
-    picked = logprobs.gather(-1, answer_ids.unsqueeze(-1)).squeeze(-1)
+    picked = logprobs.gather(-1, answer_ids.to(policy.device).unsqueeze(-1)).squeeze(-1)
     return picked.sum()
 
 
