@@ -101,8 +101,11 @@ def reachable_tasks(lab: LabClient, tasks: list[dict]) -> tuple[list[dict], list
 
     Two seed-2 green pushes are refused by the controller even from the true pixels,
     so the old default scored them as model failures. A task the arm cannot plan is
-    not the model's.
+    not the model's. The scene is reset first, because the loop starts every task from
+    the reset pose and the plan depends on where the arm stands.
     """
+    lab.reset_scene()
+    time.sleep(1.0)
     kept, dropped = [], []
     for item in tasks:
         if item["action"] != "push":
