@@ -1,0 +1,266 @@
+"""GRPO on the contract policy: sample K answers per prompt, execute them, learn from the
+measured result.
+
+    python tools/grpo_contract.py --data /data --prompts 8 --steps 4 --smoke
+
+The rollout runs eight in-process MuJoCo benches in parallel; sampling and the log-prob
+forward run on the GPU. Halo's own GRPO trainers refuse image inputs, so this loop is
+ours; the SFT stage that produced the init model is Halo's.
+
+Reward, per completion:
+
+    valid JSON                        +0.2   (-0.5 unparsable)
+    action matches the instruction    +0.3   (a wrong action caps the episode here)
+    measured gate passes              +1.0   touch <=28 mm, pick <=12 mm and 30-90% closed,
+                                            push moved >=10 mm and off <=10 mm, go reached
+    proximity                          +0.3 * exp(-miss / 15 mm)
+    think block present on a first turn +0.1
+
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing as mp
+import random
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+import torch
+from PIL import Image
+
+from tools.fast_rollout import Rollout
+from vla.policy import VlmPolicy
+from vla.primitives import SYSTEM, intent_of, parse_primitive, state_line
+
+SIZE = 640
+DT = 0.0125              # validated against the lab; 0.05 changes pick outcomes
+LORA_TARGETS = (r".*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)"
+                r"|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)"
+                r"|mlp\.(gate_proj|up_proj|down_proj)))")
+
+
+# --- rollouts in parallel ------------------------------------------------------------------
+
+def _rollout_worker(jobs, results) -> None:
+    bench = Rollout(seed=2, dt=DT)
+    while True:
+        job = jobs.get()
+        if job is None:
+            break
+        ident, seed, primitive = job
+        try:
+            bench.reset(int(seed))
+            result = bench.run(primitive)
+        except Exception as problem:            # report, never kill the pool
+            result = {"action": primitive.get("action"), "error": str(problem),
+                      "ok": False, "message": f"error: {problem}"}
+        results.put((ident, result))
+
+
+class RolloutPool:
+    def __init__(self, workers: int = 8) -> None:
+        self.jobs = mp.Queue()
+        self.results = mp.Queue()
+        self.procs = [mp.Process(target=_rollout_worker, args=(self.jobs, self.results),
+                                 daemon=True) for _ in range(workers)]
+        for proc in self.procs:
+            proc.start()
+
+    def run(self, jobs: list[tuple[int, int, dict]]) -> dict[int, dict]:
+        for job in jobs:
+            self.jobs.put(job)
+        out = {}
+        while len(out) < len(jobs):
+            ident, result = self.results.get()
+            out[ident] = result
+        return out
+
+    def close(self) -> None:
+        for _ in self.procs:
+            self.jobs.put(None)
+        for proc in self.procs:
+            proc.join(timeout=5)
+
+
+# --- the reward ----------------------------------------------------------------------------
+
+def reward(primitive, result: dict, instruction: str, answer: str) -> float:
+    score = 0.0
+    if parse_primitive(answer).usable:
+        score += 0.2
+    else:
+        score -= 0.5
+    wanted = intent_of(instruction)
+    if primitive is None:
+        return score
+    if primitive["action"] != wanted:
+        return score                       # wrong action never collects the success terms
+    score += 0.3
+    action = primitive["action"]
+    if action == "go":
+        if "short of that point" not in str(result.get("message", "")):
+            score += 1.0
+    elif action == "touch":
+        near = result.get("contact_mm")
+        if near is not None and near <= 28.0:
+            score += 1.0
+        if near is not None:
+            score += 0.3 * float(np.exp(-near / 15.0))
+    elif action == "pick":
+        near = result.get("contact_mm")
+        closed = result.get("closed_pct")
+        if (near is not None and near <= 12.0
+                and closed is not None and 30.0 <= closed < 90.0):
+            score += 1.0
+        if near is not None:
+            score += 0.3 * float(np.exp(-near / 15.0))
+    elif action == "push":
+        moved = result.get("push_moved_mm")
+        off = result.get("push_off_mm")
+        if moved is not None and moved >= 10.0 and (off is None or off <= 10.0):
+            score += 1.0
+        if off is not None:
+            score += 0.3 * float(np.exp(-off / 15.0))
+    if "[THINK]" in answer:
+        score += 0.1
+    return score
+
+
+# --- log-probability of an answer under the policy -----------------------------------------
+
+def answer_logprob(policy, image: Image.Image, conversation: list[dict],
+                   answer: str) -> torch.Tensor:
+    model = policy.model
+    processor = policy.processor
+    prompt_text = processor.apply_chat_template(conversation, add_generation_prompt=True,
+                                                tokenize=False)
+    prompt = processor(text=[prompt_text], images=[image], return_tensors="pt")
+    answer_ids = policy.tokenizer(answer, add_special_tokens=False,
+                                  return_tensors="pt")["input_ids"]
+    input_ids = torch.cat([prompt["input_ids"], answer_ids], dim=1).to(policy.device)
+    attention = torch.ones_like(input_ids)
+    extra = {key: value.to(policy.device) for key, value in prompt.items()
+             if key not in ("input_ids", "attention_mask")}
+    outputs = model(input_ids=input_ids, attention_mask=attention, **extra)
+    logits = outputs.logits.float()
+    prompt_len = int(prompt["input_ids"].shape[1])
+    answer_logits = logits[:, prompt_len - 1:-1]
+    logprobs = torch.log_softmax(answer_logits, dim=-1)
+    picked = logprobs.gather(-1, answer_ids.unsqueeze(-1)).squeeze(-1)
+    return picked.sum()
+
+
+# --- training ------------------------------------------------------------------------------
+
+def load_prompts(data: Path, count: int, seed: int) -> list[dict]:
+    rows = [json.loads(line) for line in (data / "train.jsonl").read_text().splitlines()]
+    rows = [row for row in rows
+            if len(row["messages"]) == 3
+            and parse_primitive(row["messages"][2]["content"][0]["text"]).usable
+            and parse_primitive(row["messages"][2]["content"][0]["text"]).primitive.action
+            in ("pick", "touch", "go", "push")]
+    random.Random(seed).shuffle(rows)
+    return rows[:count]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", default="styal/pointing-halo-contract-thinking-merged")
+    parser.add_argument("--data", default=str(Path(__file__).resolve().parents[1] / "data"
+                                              / "pointing-contract-thinking"))
+    parser.add_argument("--prompts", type=int, default=8)
+    parser.add_argument("--steps", type=int, default=4)
+    parser.add_argument("--k", type=int, default=4)
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--lr", type=float, default=1e-6)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--out", default="/tmp/grpo-contract")
+    parser.add_argument("--smoke", action="store_true",
+                        help="one prompt, one optimisation step, print every reward")
+    parser.add_argument("--device", default="cuda")
+    args = parser.parse_args()
+    if args.smoke:
+        args.prompts, args.steps = 1, 1
+
+    data = Path(args.data)
+    prompts = load_prompts(data, args.prompts, args.seed)
+    print(f"{len(prompts)} prompts, {args.steps} steps, k={args.k}", flush=True)
+
+    policy = VlmPolicy(args.model, device=args.device, max_new_tokens=256)
+    policy.processor.image_processor.size = {"longest_edge": SIZE}
+    from peft import LoraConfig, get_peft_model
+
+    policy.model = get_peft_model(policy.model, LoraConfig(
+        r=8, lora_alpha=16, lora_dropout=0.05, target_modules=LORA_TARGETS,
+        task_type="CAUSAL_LM"))
+    policy.model.train()
+    trainable = [param for param in policy.model.parameters() if param.requires_grad]
+    optimizer = torch.optim.AdamW(trainable, lr=args.lr)
+    print(f"trainable tensors {len(trainable)}", flush=True)
+
+    pool = RolloutPool(args.workers)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
+    try:
+        for step in range(args.steps):
+            random.Random(args.seed + step).shuffle(prompts)
+            batch = prompts[: max(1, args.prompts // max(1, args.steps))]
+            loss_terms, all_rewards, grad_norm = [], [], None
+            for row in batch:
+                messages = row["messages"]
+                image_path = next(part["image"] for part in messages[1]["content"]
+                                  if part["type"] == "image")
+                image = Image.open(str(image_path).replace("/data", str(data)))
+                conversation = [messages[0], {"role": "user", "content": [
+                    {"type": "image"},
+                    {"type": "text", "text": next(
+                        part["text"] for part in messages[1]["content"]
+                        if part["type"] == "text")},
+                ]}]
+                answers = policy.batch([([image], conversation)] * args.k, do_sample=True,
+                                       temperature=0.9, max_new_tokens=192)
+                parsed = [parse_primitive(answer) for answer in answers]
+                primitives = [item.primitive.as_object() if item.usable else None
+                              for item in parsed]
+                jobs = [(index, row["seed"], primitive)
+                        for index, primitive in enumerate(primitives) if primitive]
+                results = pool.run(jobs) if jobs else {}
+                rewards = [reward(primitives[index], results.get(index, {}),
+                                  row["messages"][1]["content"][-1]["text"], answer)
+                           for index, answer in enumerate(answers)]
+                all_rewards.extend(rewards)
+                mean = float(np.mean(rewards))
+                std = float(np.std(rewards)) or 1.0
+                advantages = [(value - mean) / std for value in rewards]
+                for answer, advantage in zip(answers, advantages):
+                    if abs(advantage) < 1e-9:
+                        continue
+                    logprob = answer_logprob(policy, image, conversation, answer)
+                    loss_terms.append(-advantage * logprob)
+                if args.smoke:
+                    print("answers", answers, flush=True)
+                    print("rewards", rewards, "adv", advantages, flush=True)
+            if loss_terms:
+                loss = torch.stack(loss_terms).mean()
+                optimizer.zero_grad()
+                loss.backward()
+                grad_norm = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0))
+                optimizer.step()
+            print(f"step {step + 1}/{args.steps} loss {float(loss) if loss_terms else 0:.4f} "
+                  f"reward {np.mean(all_rewards):.3f} grad {grad_norm}", flush=True)
+            policy.model.save_pretrained(out / f"step-{step + 1}")
+        policy.model.save_pretrained(out / "final")
+    finally:
+        pool.close()
+    print(f"done in {time.perf_counter() - started:.0f} s, adapter in {out}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

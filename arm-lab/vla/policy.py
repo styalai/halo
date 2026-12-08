@@ -105,7 +105,8 @@ class VlmPolicy:
         return self._clean("".join(pieces))
 
     def batch(self, items: list[tuple[list, list[dict]]],
-              max_new_tokens: int | None = None) -> list[str]:
+              max_new_tokens: int | None = None, do_sample: bool = False,
+              temperature: float = 0.9, top_p: float = 0.95) -> list[str]:
         """Generate one answer per (images, conversation) in a single forward per chunk.
 
         Decoder-only generation needs the prompts left-padded so every row ends at the
@@ -125,9 +126,11 @@ class VlmPolicy:
         try:
             inputs = self.processor(text=texts, images=images, return_tensors="pt",
                                     padding=True).to(self.device)
+            options = dict(max_new_tokens=budget, do_sample=bool(do_sample))
+            if do_sample:
+                options.update(temperature=float(temperature), top_p=float(top_p))
             with torch.no_grad():
-                output = self.model.generate(**inputs, max_new_tokens=budget,
-                                             do_sample=False)
+                output = self.model.generate(**inputs, **options)
         finally:
             self.tokenizer.padding_side = original
         prompt = int(inputs["input_ids"].shape[1])
