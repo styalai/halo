@@ -65,10 +65,14 @@ def _rollout_worker(jobs, results) -> None:
 
 class RolloutPool:
     def __init__(self, workers: int = 8) -> None:
-        self.jobs = mp.Queue()
-        self.results = mp.Queue()
-        self.procs = [mp.Process(target=_rollout_worker, args=(self.jobs, self.results),
-                                 daemon=True) for _ in range(workers)]
+        # Spawn, never fork: the parent has the VLM on CUDA by now, and a forked child
+        # inherits that context and hangs before its first MuJoCo step.
+        context = mp.get_context("spawn")
+        self.jobs = context.Queue()
+        self.results = context.Queue()
+        self.procs = [context.Process(target=_rollout_worker,
+                                      args=(self.jobs, self.results),
+                                      daemon=True) for _ in range(workers)]
         for proc in self.procs:
             proc.start()
 
@@ -224,7 +228,8 @@ def main() -> None:
                         if part["type"] == "text")},
                 ]}]
                 answers = policy.batch([([image], conversation)] * args.k, do_sample=True,
-                                       temperature=0.9, max_new_tokens=192)
+                                       temperature=1.0, top_p=0.95,
+                                       max_new_tokens=192)
                 parsed = [parse_primitive(answer) for answer in answers]
                 primitives = [item.primitive.as_object() if item.usable else None
                               for item in parsed]
