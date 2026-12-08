@@ -136,6 +136,8 @@ def reachable_tasks(lab: LabClient, tasks: list[dict]) -> tuple[list[dict], list
 
 
 UNREACHABLE = "greatest reach on that line is short"
+PROGRESS_LOCK = threading.Lock()
+PROGRESS = {"done": 0, "total": 0}
 
 
 def summarise(rows: list[dict]) -> dict:
@@ -176,7 +178,12 @@ def run_task(lab: LabClient, seed: int, index: int, total: int, item: dict,
            "usable": parsed.usable, "error": parsed.error,
            "truth": state.get("cubes"), "state": state,
            "primitive": None, "result": None, "success": None}
-    print(f"\nseed {seed} {index + 1:2d}/{total} {item['task']!r}", flush=True)
+    with PROGRESS_LOCK:
+        PROGRESS["done"] += 1
+        done = PROGRESS["done"]
+    port = lab.base.rsplit(":", 1)[-1]
+    print(f"\n{done}/{PROGRESS['total']} · seed {seed} · task {index + 1}/{total} "
+          f"· lab {port} · {item['task']!r}", flush=True)
     print(f"   answer {answer.strip()[:120]!r}", flush=True)
     if parsed.usable:
         primitive = parsed.primitive.as_object()
@@ -250,7 +257,7 @@ def execute_seed(seed: int, context: tuple[dict, Image.Image, list[dict]],
     """Run one seed's answered tasks, spread across the labs in parallel."""
     _state, image, tasks = context
     for lab in labs:
-        lab._post("/seed", {"seed": int(seed)})
+        prepare(lab, seed)
     rows: list[dict | None] = [None] * len(tasks)
     assignments: list[list[tuple[int, dict, str]]] = [[] for _ in labs]
     for index, (item, answer) in enumerate(zip(tasks, answers)):
@@ -305,6 +312,7 @@ def main() -> None:
 
     policy = VlmPolicy(args.adapter, device=device, max_new_tokens=96)
     contexts = [(seed,) + prepare_context(labs[0], seed, args) for seed in seeds]
+    PROGRESS["total"] = sum(len(context[2]) for context in contexts)
     answers = answers_for(contexts[0][1:], policy, args)
     all_rows: list[dict] = []
     per_seed: dict[int, dict] = {}

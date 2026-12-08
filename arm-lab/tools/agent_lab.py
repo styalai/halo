@@ -183,6 +183,8 @@ class LabClient:
 
 def passed(result: dict, action: str) -> bool:
     """The same test the loop uses, from measured numbers only."""
+    if result.get("error"):
+        return False
     if action == "pick":
         near = result.get("contact_mm")
         closed = result.get("closed_pct")
@@ -219,7 +221,7 @@ def act_best(lab: LabClient, action: str, u: int, v: int, toward=None) -> dict:
     geometry can, so the primitive absorbs the local search and reports what it found.
     """
     first = lab.act(action, u, v, toward)
-    if passed(first, action) or action == "go":
+    if first.get("error") or passed(first, action) or action == "go":
         first["tried"] = [(0, 0)]
         return first
     best, best_offset, tried = first, (0, 0), [(0, 0)]
