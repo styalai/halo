@@ -55,8 +55,8 @@ scene: <one short sentence about the visible objects and the box>
 plan: <the actions you will take, in words, in order>
 [/THINK]
 
-Then write one JSON object on its own line. On later turns, use a short [THINK] block
-with the updated scene and the remaining plan, then the JSON.
+Then write one JSON object on its own line. On later turns of the same conversation,
+answer with the one JSON object alone: do not write a think block.
 
 Do not put pixels, coordinates, distances or joint angles in the think block. Use only
 left, right, centre, near and far in prose. The JSON contains the pixels.

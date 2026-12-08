@@ -102,6 +102,11 @@ def assistant(scene: str, plan: str, action: str, **kwargs) -> dict:
     return {"role": "assistant", "content": [{"type": "text", "text": text}]}
 
 
+def assistant_plain(action: str, **kwargs) -> dict:
+    """A later turn: the plan is already in the history, so answer with the JSON alone."""
+    return {"role": "assistant", "content": [{"type": "text", "text": action_json(action, **kwargs)}]}
+
+
 def user(image: str, task: str, state: str) -> dict:
     return {"role": "user", "content": [
         {"type": "image", "image": image},
@@ -228,9 +233,7 @@ def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
                                 float(place_q[4]),
                                 f"holding the {target} above the box, jaws closed")
         head.append(user(second_rel, "continue with the plan", held_state))
-        head.append(assistant(f"The {target} is held above the box.",
-                              f"Lower the {target} into the box and release it.",
-                              "place", u=place_pixel[0], v=place_pixel[1]))
+        head.append(assistant_plain("place", u=place_pixel[0], v=place_pixel[1]))
         rows.append({"seed": seed, "messages": head})
 
     return rows
@@ -297,8 +300,9 @@ plan: Pick the red cube and place it in the box.
 {{"action":"pick","object":[u,v]}}
 ```
 
-The think block contains no pixels, distances or joint angles. Later turns carry the
-updated scene and the remaining plan. Pick→place episodes have two turns.
+The think block contains no pixels, distances or joint angles, and appears only on the
+first decision. Later turns answer with the JSON alone. Pick→place episodes have two
+turns; the second one continues the plan.
 
 Actions: `pick`, `place`, `touch`, `go`, `push`, `jaw`.
 

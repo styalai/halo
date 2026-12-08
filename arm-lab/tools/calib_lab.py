@@ -1660,6 +1660,7 @@ class Lab:
         self.model_intent = wanted if wanted in ACTIONS or wanted == "auto" else "auto"
         self.model_answer = ""
         self.model_log = ""
+        self.model_history: list[dict] = []
         self.model_action = None
         self.model_status = "loading model ..."
         self.model_stop = threading.Event()
@@ -1846,42 +1847,30 @@ class Lab:
                     previous = (f"Previous answer: {self.model_action.get('action')} "
                                 f"at [{self.model_action['object'][0]}, "
                                 f"{self.model_action['object'][1]}].")
-                # First pass: the same checkpoint in plain description mode. The
-                # contract prompt suppresses prose, but without the JSON instruction
-                # the model does write a real observation.
+                # One contract call per turn. The first decision asks for the
+                # think block; later decisions see the history and answer JSON only.
                 self.model_answer = ""
-                self.model_status = "thinking ..."
-                think_system = (
-                    "You control a 6-DOF SO-101 arm over a tabletop. Before acting, "
-                    "say in one short sentence what you see and which object you will "
-                    "act on. Do not output JSON."
-                )
-                think_conversation = [
-                    {"role": "system",
-                     "content": [{"type": "text", "text": think_system}]},
-                    {"role": "user", "content": [
-                        {"type": "image"},
-                        {"type": "text", "text": f"Task: {task}"},
-                    ]},
-                ]
-                policy([image], think_conversation, on_token=self._model_token,
-                       max_new_tokens=64)
-                # Second pass: the trained contract answer.
-                self.model_answer = ""
-                self.model_status = "acting ..."
-                conversation = messages(task, joints, grip, roll, last, think=False,
-                                        marked=marked, previous=previous)
+                self.model_status = "thinking ..." if first else "acting ..."
+                instruction = task if first else "continue with the plan"
+                conversation = messages(instruction, joints, grip, roll, last,
+                                        think=False, marked=marked, previous=previous)
+                if self.model_history:
+                    conversation = [conversation[0]] + self.model_history + conversation[1:]
                 answer = policy([image], conversation, on_token=self._model_token,
                                 max_new_tokens=FAST_TOKENS)
                 parsed = parse_primitive(answer)
-                if first and not parsed.usable:
-                    self.model_answer += "\n\n[first thinking answer incomplete; fast retry]\n"
-                    self.model_status = "first thinking incomplete — fast retry ..."
-                    conversation = messages(task, joints, grip, roll, last, think=False,
-                                            marked=marked, previous=previous)
+                if not parsed.usable:
+                    self.model_answer += "\n\n[answer incomplete; asking again]\n"
+                    self.model_status = "answer incomplete — asking again ..."
                     answer = policy([image], conversation, on_token=self._model_token,
                                     max_new_tokens=FAST_TOKENS)
                     parsed = parse_primitive(answer)
+                user_text = conversation[-1]["content"][-1]["text"]
+                self.model_history += [
+                    {"role": "user", "content": [{"type": "text", "text": user_text}]},
+                    {"role": "assistant", "content": [{"type": "text", "text": answer}]},
+                ]
+                self.model_history = self.model_history[-6:]
                 first = False
                 if not parsed.usable:
                     self.model_status = f"answer not executable: {parsed.error}"
