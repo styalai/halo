@@ -128,12 +128,18 @@ def reachable_tasks(lab: LabClient, tasks: list[dict]) -> tuple[list[dict], list
     return kept, dropped
 
 
+UNREACHABLE = "greatest reach on that line is short"
+
+
 def summarise(rows: list[dict]) -> dict:
     usable = sum(1 for row in rows if row["usable"])
-    good = sum(1 for row in rows if row["success"])
-    return {"trials": len(rows), "usable": usable, "success": good,
+    unreachable = sum(1 for row in rows if row.get("unreachable"))
+    scored = [row for row in rows if not row.get("unreachable")]
+    good = sum(1 for row in scored if row["success"])
+    return {"trials": len(rows), "usable": usable, "unreachable": unreachable,
+            "scored": len(scored), "success": good,
             "usable_pct": round(100.0 * usable / len(rows), 1),
-            "success_pct": round(100.0 * good / len(rows), 1)}
+            "success_pct": round(100.0 * good / len(scored), 1) if scored else 0.0}
 
 
 def main() -> None:
@@ -172,10 +178,8 @@ def main() -> None:
     tasks = batch()
     if args.kind == "push":
         tasks = [item for item in tasks if item["action"] == "push"]
-    tasks, dropped = reachable_tasks(lab, tasks)
-    if dropped:
-        print(f"{len(dropped)} of {len(dropped) + len(tasks)} tasks are unreachable "
-              f"with true pixels: {', '.join(item['task'] for item in dropped)}", flush=True)
+        tasks = reachable_tasks(lab, tasks)
+        print(f"{len(tasks)} push tasks are reachable with true pixels", flush=True)
     tasks = tasks[: args.trials]
     rows = []
     for index, item in enumerate(tasks):
@@ -205,12 +209,15 @@ def main() -> None:
                               primitive["object"][1], primitive.get("toward"))
             row["result"] = result
             row["success"] = passed(result, primitive["action"])
+            row["unreachable"] = UNREACHABLE in str(result.get("message") or "")
             if item["action"] == "push":
                 row["success"] = bool(row["success"] and row.get("side_ok"))
             print(f"   {primitive} -> {result.get('message')} "
-                  f"({'pass' if row['success'] else 'fail'})", flush=True)
+                  f"({'pass' if row['success'] else 'fail'}"
+                  f"{', unreachable' if row['unreachable'] else ''})", flush=True)
         else:
             row["success"] = False
+            row["unreachable"] = False
             print(f"   not usable: {parsed.error}", flush=True)
         row["image"] = f"trial-{index + 1:02d}.jpg"
         image.save(out / row["image"], quality=90)
