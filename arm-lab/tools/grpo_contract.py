@@ -252,12 +252,14 @@ def main() -> None:
                 grad_norm = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0))
                 optimizer.step()
                 optimizer.zero_grad()
+            if (step + 1) % 10 == 0:
+                policy.model.save_pretrained(out / f"step-{step + 1}")
             print(f"step {step + 1}/{args.steps} "
                   f"loss {loss_total / max(1, updates):.4f} "
                   f"reward {np.mean(all_rewards):.3f} grad {grad_norm} "
                   f"task {batch[0]['messages'][1]['content'][-1]['text'].splitlines()[0]}",
                   flush=True)
-            policy.model.save_pretrained(out / f"step-{step + 1}")
+
         policy.model.save_pretrained(out / "final")
     finally:
         pool.close()
