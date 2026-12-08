@@ -48,6 +48,8 @@ def main() -> None:
     parser.add_argument("--device", default="mps")
     parser.add_argument("--max-new-tokens", type=int, default=160)
     parser.add_argument("--show", type=int, default=2, help="print this many full answers")
+    parser.add_argument("--multi", type=int, default=0,
+                        help="also replay this many two-turn rows and check the second turn is JSON only")
     args = parser.parse_args()
 
     root = Path(args.data)
@@ -88,6 +90,42 @@ def main() -> None:
             print(f"--- row {index} label: {text_of(messages[2]).splitlines()[-1]}")
             print(answer)
             print()
+
+    if args.multi:
+        replay = [row for row in rows if len(row["messages"]) > 3][:args.multi]
+        quiet, usable, matched = 0, 0, 0
+        for row in replay:
+            messages = row["messages"]
+            image1 = Image.open(str(image_of(messages[1])).replace("/data", str(root)))
+            image2 = Image.open(str(image_of(messages[3])).replace("/data", str(root)))
+            conversation = [
+                messages[0],
+                {"role": "user", "content": [
+                    {"type": "image"},
+                    {"type": "text", "text": text_of(messages[1])},
+                ]},
+            ]
+            first = policy([image1], conversation)
+            conversation += [
+                {"role": "assistant", "content": [{"type": "text", "text": first}]},
+                {"role": "user", "content": [
+                    {"type": "image"},
+                    {"type": "text", "text": text_of(messages[3])},
+                ]},
+            ]
+            second = policy([image1, image2], conversation)
+            parsed = parse_primitive(second)
+            label = parse_primitive(text_of(messages[4]))
+            if "[THINK]" not in second:
+                quiet += 1
+            if parsed.usable:
+                usable += 1
+            if parsed.usable and label.usable and parsed.primitive.action == label.primitive.action:
+                matched += 1
+            if quiet < 2 and len(replay) >= 2:
+                print(f"--- second turn: {second.strip()[:200]}")
+        print(f"multi {len(replay)} second-turn quiet {quiet}/{len(replay)} "
+              f"json {usable}/{len(replay)} action {matched}/{len(replay)}")
 
     total = len(rows)
     print(f"rows {total}")
