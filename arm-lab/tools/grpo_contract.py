@@ -36,7 +36,7 @@ from PIL import Image
 
 from tools.fast_rollout import Rollout
 from vla.policy import VlmPolicy
-from vla.primitives import SYSTEM, intent_of, parse_primitive, state_line
+from vla.primitives import parse_primitive
 
 SIZE = 640
 DT = 0.0125              # validated against the lab; 0.05 changes pick outcomes
@@ -90,13 +90,12 @@ class RolloutPool:
 
 # --- the reward ----------------------------------------------------------------------------
 
-def reward(primitive, result: dict, instruction: str, answer: str) -> float:
+def reward(primitive, result: dict, wanted: str, answer: str) -> float:
     score = 0.0
     if parse_primitive(answer).usable:
         score += 0.2
     else:
         score -= 0.5
-    wanted = intent_of(instruction)
     if primitive is None:
         return score
     if primitive["action"] != wanted:
@@ -232,8 +231,9 @@ def main() -> None:
                 jobs = [(index, row["seed"], primitive)
                         for index, primitive in enumerate(primitives) if primitive]
                 results = pool.run(jobs) if jobs else {}
+                label = parse_primitive(row["messages"][2]["content"][0]["text"]).primitive.action
                 rewards = [reward(primitives[index], results.get(index, {}),
-                                  row["messages"][1]["content"][-1]["text"], answer)
+                                  label, answer)
                            for index, answer in enumerate(answers)]
                 all_rewards.extend(rewards)
                 mean = float(np.mean(rewards))

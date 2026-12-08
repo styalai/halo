@@ -185,7 +185,7 @@ def intent_of(instruction: str) -> str:
         return "push"
     if any(word in text for word in ("grab", "pick", "grasp", "take", "lift")):
         return "pick"
-    if any(word in text for word in ("hover", "go to", "move to", "go over")):
+    if any(word in text for word in ("hover", "go to", "move to", "go over", "go the")):
         return "go"
     return "touch"
 
