@@ -102,11 +102,46 @@ class VlmPolicy:
             if on_token is not None:
                 on_token(piece)
         worker.join()
-        answer = "".join(pieces)
-        for marker in ("<s>", "</s>", "[INST]", "[/INST]",
+        return self._clean("".join(pieces))
+
+    def batch(self, items: list[tuple[list, list[dict]]],
+              max_new_tokens: int | None = None) -> list[str]:
+        """Generate one answer per (images, conversation) in a single forward per chunk.
+
+        Decoder-only generation needs the prompts left-padded so every row ends at the
+        same position and the generated tokens start at the same column. The model's own
+        processor upscales the frames, so keep the chunk small enough for the GPU.
+        """
+        import torch
+
+        budget = self.max_new_tokens if max_new_tokens is None else int(max_new_tokens)
+        texts = [self.processor.apply_chat_template(conversation,
+                                                    add_generation_prompt=True,
+                                                    tokenize=False)
+                 for _images, conversation in items]
+        images = [list(images) for images, _conversation in items]
+        original = self.tokenizer.padding_side
+        self.tokenizer.padding_side = "left"
+        try:
+            inputs = self.processor(text=texts, images=images, return_tensors="pt",
+                                    padding=True).to(self.device)
+            with torch.no_grad():
+                output = self.model.generate(**inputs, max_new_tokens=budget,
+                                             do_sample=False)
+        finally:
+            self.tokenizer.padding_side = original
+        prompt = int(inputs["input_ids"].shape[1])
+        answers = []
+        for row in output[:, prompt:]:
+            answers.append(self._clean(self.tokenizer.decode(row,
+                                                             skip_special_tokens=False)))
+        return answers
+
+    def _clean(self, text: str) -> str:
+        for marker in ("<s>", "</s>", "<pad>", "[INST]", "[/INST]",
                        "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]"):
-            answer = answer.replace(marker, "")
-        return answer
+            text = text.replace(marker, "")
+        return text
 
     # --- one command, out of the alphabet ---------------------------------------------
     def alphabet(self):

@@ -218,12 +218,28 @@ def run_seed(seed: int, labs: list[LabClient], policy, args,
     # pose and camera, so only the instruction text differs.
     state = states[0]
     image = labs[0].frame()
-    answers = []
-    for item in tasks:
-        answer = ask(policy, image, item["task"], state, think=args.think)
-        if args.think and not parse_primitive(answer).usable:
-            answer = ask(policy, image, item["task"], state, think=False)
-        answers.append(answer)
+    joints = np.asarray(state["joints"], dtype=float)
+    grip = float(state.get("grip") or 0.0)
+    roll = float(state.get("roll") or 0.0)
+    last = str(state.get("message") or "")
+    chunk = max(1, int(args.batch))
+    answers: list[str] = []
+    for start in range(0, len(tasks), chunk):
+        part = tasks[start:start + chunk]
+        conversations = [messages(item["task"], joints, grip, roll, last,
+                                  think=args.think) for item in part]
+        answers.extend(policy.batch(
+            [([image], conversation) for conversation in conversations],
+            max_new_tokens=512 if args.think else 96))
+    retry = [index for index, answer in enumerate(answers)
+             if args.think and not parse_primitive(answer).usable]
+    if retry:
+        conversations = [messages(tasks[index]["task"], joints, grip, roll, last,
+                                  think=False) for index in retry]
+        texts = policy.batch([([image], conversation) for conversation in conversations],
+                             max_new_tokens=96)
+        for index, text in zip(retry, texts):
+            answers[index] = text
 
     rows: list[dict | None] = [None] * len(tasks)
     assignments: list[list[tuple[int, dict, str]]] = [[] for _ in labs]
@@ -261,6 +277,8 @@ def main() -> None:
     parser.add_argument("--adapter", default="styal/visual-pointing-lora-v3")
     parser.add_argument("--out", default=str(OUT))
     parser.add_argument("--device", default=None)
+    parser.add_argument("--batch", type=int, default=8,
+                        help="prompts per model forward; 1 falls back to one at a time")
     parser.add_argument("--no-think", dest="think", action="store_false",
                         help="skip the thinking block the lab asks for on the first decision")
     args = parser.parse_args()
