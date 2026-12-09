@@ -1,0 +1,55 @@
+# SFT on the best-of-K rejection set, on top of the thinking contract model.
+#
+# tools/rejection_sft.py samples K answers per prompt, executes them on the fast
+# in-process bench, and keeps only the samples whose action matched and whose measured
+# gate passed. This config imitates those verified passes.
+#
+#   cd /data && halo launch sft /workspace/arm-lab/configs/halo-sft-contract-rejection.yaml \
+#       -- --max_steps=<3 * rows / 8> --push_to_hub=false --report_to=none
+
+# --- Model ---
+model_name_or_path: styal/pointing-halo-contract-thinking-merged
+use_liger_kernel: false
+
+# --- Dataset ---
+dataset: /tmp/rejection/train.jsonl
+conversation_field: messages
+test_size: null
+
+# --- LoRA ---
+use_peft: true
+lora_r: 8
+lora_alpha: 16
+lora_dropout: 0.05
+lora_target_modules: '.*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj)))'
+
+# --- Training ---
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 2
+gradient_accumulation_steps: 2
+gradient_checkpointing: false
+learning_rate: 2.0e-05
+vision_lr: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Sequence length and packing ---
+max_length: 2048
+packing: false
+
+# --- Output ---
+output_dir: /tmp/sft-rejection
+eval_strategy: "no"
+save_strategy: "no"
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 5
+logging_first_step: true
+report_to: none
+
+# --- Data loading ---
+dataloader_num_workers: 2
+
+# --- Chat template ---
+assistant_message_template: "[/INST]"
