@@ -1054,7 +1054,8 @@ class Lab:
                  if name.endswith("_cube")}
         if not cubes:
             return
-        here = self.fixed_tip()
+        # The pick aims the open point between the jaws, so that is what contact means.
+        here = self.tip(1.0)
         name = min(cubes, key=lambda key: np.linalg.norm(here - cubes[key]))
         self.contact_mm = 1e3 * float(np.linalg.norm(here - cubes[name]))
         self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
@@ -1408,26 +1409,35 @@ class Lab:
         heights = (HEIGHTS[action], 0.055, 0.032, BENCH_Z + 0.004)
         if action in ("touch", "pick", "go"):
             final_q, best_res = None, float("inf")
+            # A pick puts the point between the jaws on the cube, so the cube sits
+            # between the pads; touch and go still aim the fixed tip, which is the
+            # point the model was trained to name.
+            # A pick puts the open point between the jaws on the cube, which is 19 mm
+            # in front of the fixed jaw; touch and go still aim the fixed tip.
+            aim = 1.0 if action == "pick" else 0.0
             for height in heights:
                 target[2] = height
-                solution, _ = self.solve_fixed(target, seed=self.q[:5])
-                residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
+                if action == "pick":
+                    solution, _ = self.solve_tip(target, aim, seed=self.q[:5])
+                    residual = float(np.linalg.norm(self.tip(aim, solution) - target))
+                else:
+                    solution, _ = self.solve_fixed(target, seed=self.q[:5])
+                    residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
                 if residual < best_res:
                     final_q, best_res = np.asarray(solution, dtype=float), residual
                 if residual < 0.005:
                     break
             if best_res > 0.015:
                 self.warn = True
-                self.message = (f"{action}: the fixed jaw tip is {1000 * best_res:.0f} mm "
+                self.message = (f"{action}: the grasp point is {1000 * best_res:.0f} mm "
                                 f"short of that point — out of reach, not moving")
                 return
-            # Plan the climb on the midpoint pose the arm can reach, then hand the final
-            # pose to the fixed jaw tip. The final pose is exactly the fixed-tip solve.
-            self.move_tip(self.tip(0.0, final_q), grip=0.0, aim=0.0)
+            entry = target if action == "pick" else self.tip(0.0, final_q)
+            self.move_tip(entry, grip=0.0, aim=aim)
             self.queue[-1] = final_q
             self.final_joints = final_q
             self.aim_mm = 1e3 * best_res
-            self.aim_used = 0.0
+            self.aim_used = aim
         else:
             aim_action = 0.0
             self.aim_used = aim_action
@@ -1631,6 +1641,8 @@ class Lab:
                     self.reset()
             except Exception as problem:          # a bad click must not kill the lab
                 self.message = f"error: {problem}"
+                import traceback
+                traceback.print_exc()
 
     def render(self) -> None:
         image = self.scene.render(camera="front", size=SIZE, axes=True)
@@ -1735,7 +1747,7 @@ class Lab:
             note = (f"jaws {self.closed_pct:.0f}% closed, "
                     f"{self.contact_mm:.0f} mm from the nearest cube")
             close_enough = self.contact_mm <= PICK_CONTACT_MM
-            return close_enough and self.closed_pct < HOLD_CLOSURE, note
+            return (close_enough and 30.0 <= self.closed_pct < HOLD_CLOSURE), note
         if action == "touch":
             if self.contact_mm is None:
                 return False, "no touch result"
