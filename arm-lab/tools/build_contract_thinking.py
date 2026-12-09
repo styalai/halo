@@ -39,8 +39,8 @@ SIZE = 640
 OUT = Path(__file__).resolve().parents[1] / "data" / "pointing-contract-thinking"
 TRAIN_SEED = 9000
 VAL_SEED = 9200
-TRAIN_ROWS = 900
-VAL_ROWS = 100
+TRAIN_ROWS = 3000
+VAL_ROWS = 300
 
 
 def fixed_tip(arm, q) -> np.ndarray:
@@ -260,6 +260,95 @@ def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
                          LATER[(seed + number) % len(LATER)], held_state))
         head.append(assistant_plain("place", u=place_pixel[0], v=place_pixel[1]))
         rows.append({"seed": seed, "messages": head})
+
+    # Compound episode: put A beside B, then push C. One plan in the first think,
+    # JSON only on the later turns, a fresh frame after each step.
+    if len(visible_props) >= 2:
+        prop_a, _world_a, pixel_a = visible_props[0]
+        prop_b, world_b, _pixel_b = visible_props[1]
+        eye, rotation, _ = scene.camera_frame("front")
+        right = rotation[:, 0].copy()
+        right[2] = 0.0
+        right /= np.linalg.norm(right)
+        to_eye = eye - world_b
+        to_eye[2] = 0.0
+        to_eye /= np.linalg.norm(to_eye)
+        vectors = {"left": -right, "right": right, "near": to_eye, "far": -to_eye}
+        direction = ("left", "right", "near", "far")[seed % 4]
+        place_point = None
+        place_pixel = None
+        for turn in range(4):
+            candidate_dir = ("left", "right", "near", "far")[(seed + turn) % 4]
+            for offset in (0.09, 0.07, 0.11):
+                candidate = np.asarray(world_b, dtype=float).copy()
+                candidate[:2] += vectors[candidate_dir][:2] * offset
+                candidate[2] = 0.019
+                pixel = scene.project(np.array([candidate]), name="front", size=SIZE)[0]
+                if not (np.isfinite(pixel).all() and 0 <= pixel[0] < SIZE
+                        and 0 <= pixel[1] < SIZE):
+                    continue
+                if float(np.linalg.norm(candidate[:2] - box_world[:2])) <= 0.10:
+                    continue
+                place_point, place_pixel, direction = candidate, pixel, candidate_dir
+                break
+            if place_point is not None:
+                break
+        if place_point is not None:
+            restore()
+            place_q, place_residual = solve_fixed(arm, place_point,
+                                                  np.asarray(q, dtype=float))
+            if place_residual <= 0.020:
+                name_a = object_name(prop_a)
+                name_b = object_name(prop_b)
+                third = visible_props[2] if len(visible_props) > 2 else None
+                task = f"put the {name_a} {direction} of the {name_b}"
+                plan = (f"Pick the {name_a}, carry it {direction} of the {name_b}, "
+                        f"lower it, and release it.")
+                if third is not None:
+                    task += f", then push the {object_name(third[0])} near the box"
+                    plan += f" Then push the {object_name(third[0])} near the box."
+                head = [
+                    {"role": "system", "content": [{"type": "text", "text": SYSTEM}]},
+                    user(first_rel, task, state),
+                    assistant(scene_text, plan, "pick", u=pixel_a[0], v=pixel_a[1]),
+                ]
+                scene.set_joints(place_q, 1.0)
+                body_a = scene._body(props.name_of(prop_a["shape"], prop_a["colour"]))
+                held = place_point + np.array([0.0, 0.0, 0.07])
+                scene.data.mocap_pos[scene.model.body_mocapid[body_a]] = held
+                mujoco.mj_forward(scene.model, scene.data)
+                shot = Image.fromarray(scene.render(size=SIZE, axes=True))
+                shot_path = images / f"seed-{seed:04d}-d.jpg"
+                shot.save(shot_path, quality=90)
+                held_state = state_line(np.asarray(place_q, dtype=float), 1.0,
+                                        float(place_q[4]),
+                                        f"holding the {name_a} above the bench "
+                                        f"{direction} of the {name_b}, jaws closed")
+                head.append(user(f"{mount}/images/{shot_path.name}",
+                                 LATER[(seed + 2) % len(LATER)], held_state))
+                head.append(assistant_plain("place", u=place_pixel[0], v=place_pixel[1]))
+                if third is not None:
+                    prop_c, world_c, pixel_c = third
+                    push_dir = ("left", "right", "near", "far")[(seed + 1) % 4]
+                    toward_world = np.asarray(world_c, dtype=float) + vectors[push_dir] * 0.06
+                    toward = scene.project(np.array([toward_world]), name="front",
+                                           size=SIZE)[0]
+                    if (np.isfinite(toward).all() and 0 <= toward[0] < SIZE
+                            and 0 <= toward[1] < SIZE):
+                        scene.data.mocap_pos[scene.model.body_mocapid[body_a]] = place_point
+                        mujoco.mj_forward(scene.model, scene.data)
+                        shot = Image.fromarray(scene.render(size=SIZE, axes=True))
+                        shot_path = images / f"seed-{seed:04d}-e.jpg"
+                        shot.save(shot_path, quality=90)
+                        push_state = state_line(np.asarray(place_q, dtype=float), 1.0,
+                                                float(place_q[4]),
+                                                f"the {name_a} is on the bench "
+                                                f"{direction} of the {name_b}, jaws open")
+                        head.append(user(f"{mount}/images/{shot_path.name}",
+                                         LATER[(seed + 3) % len(LATER)], push_state))
+                        head.append(assistant_plain("push", u=pixel_c[0], v=pixel_c[1],
+                                                    toward=toward))
+                rows.append({"seed": seed, "messages": head})
 
     return rows
 

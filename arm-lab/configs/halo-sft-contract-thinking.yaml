@@ -5,12 +5,12 @@
 #       --adapter_dir styal/pointing-halo-sft-v3exact --output_dir /tmp/merged
 #
 # Then this config trains on styal/pointing-contract-thinking, mounted at /data.
-# 900 train rows at batch 8 is 113 steps an epoch; three epochs is 339 steps.
+# 3000 train rows at batch 8 is 375 steps an epoch; three epochs is 1125 steps.
 # The language rate is 3e-5 and the vision tower 1e-5, the pointing recipe, because the
 # first runs spiked grad norm when the tower trained at the full rate.
 #
 #   cd /data && halo launch sft /workspace/arm-lab/configs/halo-sft-contract-thinking.yaml \
-#       -- --model_name_or_path=/tmp/merged --max_steps=339 \
+#       -- --model_name_or_path=/tmp/merged --max_steps=1125 \
 #          --push_to_hub=true --hub_model_id=styal/pointing-halo-contract-thinking
 
 # --- Model ---
