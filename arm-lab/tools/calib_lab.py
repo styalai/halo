@@ -282,6 +282,7 @@ class Lab:
         self.pending_grip: float | None = None     # an opening that waits for height
         self.queue: list[np.ndarray] = []
         self.close_then: list[np.ndarray] = []     # the lift, once the jaws have shut
+        self.release = False                        # open the jaws at the place target
         self.pick_pending = False                  # shut when a grab arrives
         self.leg_grips: list[float] = []           # the grip each queued leg travels at
         self.final_joints: np.ndarray | None = None  # where the last command ends up
@@ -337,6 +338,7 @@ class Lab:
         self.push_left = None
         self.queue = []
         self.close_then = []
+        self.release = False
         self.close_at = None
         self.pick_pending = False
         self.pending_grip = None
@@ -925,6 +927,11 @@ class Lab:
             if self.carry is not None:
                 self.carry["ready"] = True
 
+        # 2b. the place has arrived: open the jaws there, low pose or not
+        if (self.release and not self.queue and at_target and jaws_done):
+            self.target_grip = 0.0
+            self.release = False
+
         # 3. a queued leg is done: take the next, with the opening that leg travels at
         if self.queue and jaws_done and at_target:
             self.target_q = self.queue.pop(0)
@@ -1090,8 +1097,11 @@ class Lab:
             else:
                 meant = float(self.aim_used)
             # score where the command was aimed, not where the joints happen to be when
-            # the score runs: the tip is still converging for a few frames
-            where = self.fixed_tip(joints=self.final_joints)
+            # the score runs: the tip is still converging, and after a pick the final
+            # joints are the lift, fifty millimetres above the cube
+            where = (np.asarray(self.target_world, dtype=float)
+                     if self.target_world is not None
+                     else self.fixed_tip(joints=self.final_joints))
             closest = float(self.carry.get("closest", float("inf")))
             if self.carry.get("kind") == "touch" and not np.isfinite(closest):
                 closest = float(np.linalg.norm(where - self.carry["point"]))
@@ -1474,8 +1484,13 @@ class Lab:
             region = self.box_region()
             if region is not None and self.in_box(target):
                 target[2] = max(target[2], float(region[2]) + 0.015)   # above the rim
-                self.target_world = target.copy()
-            self.move_tip(target, grip=0.0, aim=0.0)
+            else:
+                target[2] = BENCH_Z + 0.004          # the cube's own height, free placement
+            self.target_world = target.copy()
+            # Travel with the jaws shut and open at the target: opening on the way drops
+            # the cube at the pick point, not where it was asked to go.
+            self.travel_to(target, grip=1.0, aim=0.0, travel_grip=1.0, from_grip=1.0)
+            self.release = True
             self.message = (f"place at {np.round(target, 3)} m, jaws opening")
             return
         if self.aim_mm > 15.0:
