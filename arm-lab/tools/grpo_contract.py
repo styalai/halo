@@ -77,11 +77,16 @@ class RolloutPool:
         for proc in self.procs:
             proc.start()
 
-    def run(self, jobs: list[tuple[int, int, dict]]) -> dict[int, dict]:
-        for job in jobs:
-            self.jobs.put(job)
+    def submit(self, jobs: list[tuple[str, int, dict]]) -> list[str]:
+        ids = []
+        for ident, seed, primitive in jobs:
+            self.jobs.put((ident, seed, primitive))
+            ids.append(ident)
+        return ids
+
+    def collect(self, ids: list[str]) -> dict[str, dict]:
         out = {}
-        while len(out) < len(jobs):
+        while len(out) < len(ids):
             ident, result = self.results.get()
             out[ident] = result
         return out
@@ -155,15 +160,40 @@ def answer_logprob(policy, image: Image.Image, conversation: list[dict],
 
 # --- training ------------------------------------------------------------------------------
 
-def load_prompts(data: Path, count: int, seed: int) -> list[dict]:
+def load_prompts(data: Path, count: int, seed: int, actions: tuple[str, ...]) -> list[dict]:
     rows = [json.loads(line) for line in (data / "train.jsonl").read_text().splitlines()]
-    rows = [row for row in rows
-            if len(row["messages"]) == 3
-            and parse_primitive(row["messages"][2]["content"][0]["text"]).usable
-            and parse_primitive(row["messages"][2]["content"][0]["text"]).primitive.action
-            in ("pick", "touch", "go", "push")]
-    random.Random(seed).shuffle(rows)
-    return rows[:count]
+    chosen = []
+    for row in rows:
+        if len(row["messages"]) != 3:
+            continue
+        parsed = parse_primitive(row["messages"][2]["content"][0]["text"])
+        if parsed.usable and parsed.primitive.action in actions:
+            chosen.append(row)
+    random.Random(seed).shuffle(chosen)
+    return chosen[:count]
+
+
+def prompt_parts(row: dict, data: Path) -> tuple[Image.Image, list[dict]]:
+    messages = row["messages"]
+    image_path = next(part["image"] for part in messages[1]["content"]
+                      if part["type"] == "image")
+    image = Image.open(str(image_path).replace("/data", str(data)))
+    conversation = [messages[0], {"role": "user", "content": [
+        {"type": "image"},
+        {"type": "text", "text": next(part["text"] for part in messages[1]["content"]
+                                      if part["type"] == "text")},
+    ]}]
+    return image, conversation
+
+
+def sample_answers(policy, image: Image.Image, conversation: list[dict], k: int,
+                   chunk: int) -> list[str]:
+    answers: list[str] = []
+    for start in range(0, k, max(1, chunk)):
+        rows = min(max(1, chunk), k - start)
+        answers.extend(policy.batch([([image], conversation)] * rows, do_sample=True,
+                                    temperature=1.3, top_p=0.95, max_new_tokens=192))
+    return answers
 
 
 def main() -> None:
@@ -179,6 +209,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-6)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--actions", default="pick,push,touch",
+                        help="label actions to train on; go is left out because it always passes")
     parser.add_argument("--out", default="/tmp/grpo-contract")
     parser.add_argument("--smoke", action="store_true",
                         help="one prompt, one optimisation step, print every reward")
@@ -188,8 +220,10 @@ def main() -> None:
         args.prompts, args.steps = 1, 1
 
     data = Path(args.data)
-    prompts = load_prompts(data, args.prompts, args.seed)
-    print(f"{len(prompts)} prompts, {args.steps} steps, k={args.k}", flush=True)
+    actions = tuple(part.strip() for part in args.actions.split(",") if part.strip())
+    prompts = load_prompts(data, args.prompts, args.seed, actions)
+    print(f"{len(prompts)} prompts, {args.steps} steps, k={args.k}, actions {actions}",
+          flush=True)
 
     policy = VlmPolicy(args.model, device=args.device, max_new_tokens=256)
     policy.processor.image_processor.size = {"longest_edge": SIZE}
@@ -208,68 +242,69 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
     try:
-        for step in range(args.steps):
-            random.Random(args.seed + step).shuffle(prompts)
-            batch = prompts[: max(1, args.prompts // max(1, args.steps))]
+        per_step = max(1, len(prompts) // max(1, args.steps))
+        plan = [prompts[index * per_step:(index + 1) * per_step]
+                for index in range(args.steps)]
+        plan = [part for part in plan if part]
+        prepared = [prompt_parts(row, data) for row in plan[0]]
+        answers = [sample_answers(policy, image, conversation, args.k, args.sample_chunk)
+                   for image, conversation in prepared]
+        for step, step_rows in enumerate(plan):
+            step_prepared, step_answers = prepared, answers
+            jobs = []
+            for pidx, answer_list in enumerate(step_answers):
+                for kidx, answer in enumerate(answer_list):
+                    parsed = parse_primitive(answer)
+                    if parsed.usable:
+                        jobs.append((f"{step}:{pidx}:{kidx}", step_rows[pidx]["seed"],
+                                     parsed.primitive.as_object()))
+            ids = pool.submit(jobs)
+            # GPU work for the next step runs while these rollouts execute on the CPUs.
+            if step + 1 < len(plan):
+                prepared = [prompt_parts(row, data) for row in plan[step + 1]]
+                answers = [sample_answers(policy, image, conversation, args.k,
+                                          args.sample_chunk)
+                           for image, conversation in prepared]
+            else:
+                prepared, answers = [], []
+            results = pool.collect(ids)
             loss_total, updates, all_rewards, grad_norm = 0.0, 0, [], None
             optimizer.zero_grad()
-            for row in batch:
-                messages = row["messages"]
-                image_path = next(part["image"] for part in messages[1]["content"]
-                                  if part["type"] == "image")
-                image = Image.open(str(image_path).replace("/data", str(data)))
-                conversation = [messages[0], {"role": "user", "content": [
-                    {"type": "image"},
-                    {"type": "text", "text": next(
-                        part["text"] for part in messages[1]["content"]
-                        if part["type"] == "text")},
-                ]}]
-                answers = []
-                chunk = max(1, int(args.sample_chunk))
-                for start in range(0, args.k, chunk):
-                    rows = min(chunk, args.k - start)
-                    answers.extend(policy.batch(
-                        [([image], conversation)] * rows, do_sample=True,
-                        temperature=1.3, top_p=0.95, max_new_tokens=192))
-                parsed = [parse_primitive(answer) for answer in answers]
-                primitives = [item.primitive.as_object() if item.usable else None
-                              for item in parsed]
-                jobs = [(index, row["seed"], primitive)
-                        for index, primitive in enumerate(primitives) if primitive]
-                results = pool.run(jobs) if jobs else {}
-                label = parse_primitive(row["messages"][2]["content"][0]["text"]).primitive.action
-                rewards = [reward(primitives[index], results.get(index, {}),
+            for pidx, ((image, conversation), answer_list) in enumerate(
+                    zip(step_prepared, step_answers)):
+                primitives = []
+                for answer in answer_list:
+                    parsed = parse_primitive(answer)
+                    primitives.append(parsed.primitive.as_object() if parsed.usable else None)
+                label = parse_primitive(
+                    step_rows[pidx]["messages"][2]["content"][0]["text"]).primitive.action
+                rewards = [reward(primitives[kidx],
+                                  results.get(f"{step}:{pidx}:{kidx}", {}),
                                   label, answer)
-                           for index, answer in enumerate(answers)]
+                           for kidx, answer in enumerate(answer_list)]
                 all_rewards.extend(rewards)
                 mean = float(np.mean(rewards))
                 std = float(np.std(rewards)) or 1.0
                 advantages = [(value - mean) / std for value in rewards]
-                for answer, advantage in zip(answers, advantages):
+                for answer, advantage in zip(answer_list, advantages):
                     if abs(advantage) < 1e-9:
                         continue
                     logprob = answer_logprob(policy, image, conversation, answer)
-                    # Backward per completion: holding six graphs until the step end
-                    # exhausted a 95 GiB card by step 7.
                     (-advantage * logprob).backward()
                     loss_total += float(-advantage * logprob)
                     updates += 1
-                if args.smoke:
-                    print("answers", answers, flush=True)
-                    print("rewards", rewards, "adv", advantages, flush=True)
             if updates:
                 grad_norm = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0))
                 optimizer.step()
                 optimizer.zero_grad()
             if (step + 1) % 10 == 0:
                 policy.model.save_pretrained(out / f"step-{step + 1}")
-                print("sample", answers[0][:220], flush=True)
-            print(f"step {step + 1}/{args.steps} "
+                print("sample", step_answers[0][0][:220], flush=True)
+            print(f"step {step + 1}/{len(plan)} "
                   f"loss {loss_total / max(1, updates):.4f} "
                   f"reward {np.mean(all_rewards):.3f} grad {grad_norm} "
-                  f"task {batch[0]['messages'][1]['content'][-1]['text'].splitlines()[0]}",
+                  f"task {step_rows[0]['messages'][1]['content'][-1]['text'].splitlines()[0]}",
                   flush=True)
-
         policy.model.save_pretrained(out / "final")
     finally:
         pool.close()
