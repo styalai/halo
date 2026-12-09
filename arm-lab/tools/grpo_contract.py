@@ -40,9 +40,10 @@ from vla.primitives import parse_primitive
 
 SIZE = 640
 DT = 0.0125              # validated against the lab; 0.05 changes pick outcomes
-LORA_TARGETS = (r".*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)"
-                r"|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)"
-                r"|mlp\.(gate_proj|up_proj|down_proj)))")
+# Language only: the vision tower stays exactly at SFT, so a changed encoder cannot
+# pull the scene description away from the image.
+LORA_TARGETS = (r".*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)"
+                r"|mlp\.(gate_proj|up_proj|down_proj))")
 
 
 # --- rollouts in parallel ------------------------------------------------------------------
@@ -222,7 +223,7 @@ def main() -> None:
                         if part["type"] == "text")},
                 ]}]
                 answers = policy.batch([([image], conversation)] * args.k, do_sample=True,
-                                       temperature=1.0, top_p=0.95,
+                                       temperature=1.3, top_p=0.95,
                                        max_new_tokens=192)
                 parsed = [parse_primitive(answer) for answer in answers]
                 primitives = [item.primitive.as_object() if item.usable else None
@@ -256,6 +257,7 @@ def main() -> None:
                 optimizer.zero_grad()
             if (step + 1) % 10 == 0:
                 policy.model.save_pretrained(out / f"step-{step + 1}")
+                print("sample", answers[0][:220], flush=True)
             print(f"step {step + 1}/{args.steps} "
                   f"loss {loss_total / max(1, updates):.4f} "
                   f"reward {np.mean(all_rewards):.3f} grad {grad_norm} "
