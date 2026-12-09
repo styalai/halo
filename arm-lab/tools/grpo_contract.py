@@ -174,6 +174,8 @@ def main() -> None:
     parser.add_argument("--prompts", type=int, default=8)
     parser.add_argument("--steps", type=int, default=4)
     parser.add_argument("--k", type=int, default=4)
+    parser.add_argument("--sample-chunk", type=int, default=8,
+                        help="rows per sampling forward; K is split into chunks of this")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-6)
     parser.add_argument("--seed", type=int, default=0)
@@ -222,9 +224,13 @@ def main() -> None:
                         part["text"] for part in messages[1]["content"]
                         if part["type"] == "text")},
                 ]}]
-                answers = policy.batch([([image], conversation)] * args.k, do_sample=True,
-                                       temperature=1.3, top_p=0.95,
-                                       max_new_tokens=192)
+                answers = []
+                chunk = max(1, int(args.sample_chunk))
+                for start in range(0, args.k, chunk):
+                    rows = min(chunk, args.k - start)
+                    answers.extend(policy.batch(
+                        [([image], conversation)] * rows, do_sample=True,
+                        temperature=1.3, top_p=0.95, max_new_tokens=192))
                 parsed = [parse_primitive(answer) for answer in answers]
                 primitives = [item.primitive.as_object() if item.usable else None
                               for item in parsed]
