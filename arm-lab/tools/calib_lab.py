@@ -1415,14 +1415,24 @@ class Lab:
             # A pick puts the open point between the jaws on the cube, which is 19 mm
             # in front of the fixed jaw; touch and go still aim the fixed tip.
             aim = 1.0 if action == "pick" else 0.0
+            seeds = [self.q[:5], ready_q(self.arm)]
+            seeds += [np.asarray(pose, dtype=float)[:5] for pose in self.poses[:10]]
             for height in heights:
                 target[2] = height
                 if action == "pick":
-                    solution, _ = self.solve_tip(target, aim, seed=self.q[:5])
-                    residual = float(np.linalg.norm(self.tip(aim, solution) - target))
-                else:
-                    solution, _ = self.solve_fixed(target, seed=self.q[:5])
-                    residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
+                    # A cube at the edge of the workspace is reachable from some poses
+                    # and not others; try the current one, ready, and the spread poses
+                    # before calling it out of reach.
+                    for seed in seeds:
+                        solution, _ = self.solve_tip(target, aim, seed=seed)
+                        residual = float(np.linalg.norm(self.tip(aim, solution) - target))
+                        if residual < best_res:
+                            final_q, best_res = np.asarray(solution, dtype=float), residual
+                    if best_res < 0.005:
+                        break
+                    continue
+                solution, _ = self.solve_fixed(target, seed=self.q[:5])
+                residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
                 if residual < best_res:
                     final_q, best_res = np.asarray(solution, dtype=float), residual
                 if residual < 0.005:
