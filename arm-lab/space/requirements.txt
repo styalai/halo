@@ -1,0 +1,10 @@
+spaces
+gradio>=5.0
+mujoco==3.3.7
+numpy>=2.0
+pillow>=11.0
+torch
+transformers>=5.0
+peft>=0.15
+accelerate
+huggingface_hub
