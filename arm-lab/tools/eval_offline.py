@@ -24,7 +24,7 @@ import numpy as np
 from PIL import Image
 
 from vla.policy import VlmPolicy
-from vla.primitives import intent_of, parse_primitive
+from vla.primitives import parse_primitive
 
 ALTERNATE = (("pick the ", "grab the "), ("grab the ", "pick the "),
              ("go the ", "hover over the "), ("hover over the ", "go the "))
@@ -71,7 +71,7 @@ def score(policy, data: Path, rows: list[dict], batch: int) -> dict:
                 ]},
             ]
             records.append({"image": image, "conversation": conversation,
-                            "task": variant, "wanted": intent_of(variant),
+                            "task": variant, "wanted": wanted,
                             "target": target, "label_action": wanted})
     answers = []
     for start in range(0, len(records), max(1, batch)):
