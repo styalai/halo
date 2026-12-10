@@ -42,7 +42,9 @@ def main() -> None:
     job = run_job(
         image="public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
         command=["bash", "-c", SCRIPT],
-        flavor="a10g-small",
+        # 22 GB is not enough for a 4,096-token multi-image batch: the first smoke run
+        # reached training step 0 and raised CUDA OOM. The real run uses the same flavor.
+        flavor="rtx-pro-6000",
         timeout="90m",
         name="halo-multiturn-smoke",
         env={"HF_HOME": "/tmp/hf", "TRANSFORMERS_VERBOSITY": "error",
