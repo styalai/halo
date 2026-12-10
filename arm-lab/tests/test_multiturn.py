@@ -7,6 +7,7 @@ from PIL import Image
 
 from tools.build_multiturn import actions_of, with_recovery_and_done
 from tools.eval_multiturn import records_for, score
+from tools.replay_multiturn import run_episode, summarise
 from vla.primitives import SYSTEM
 
 
@@ -73,3 +74,34 @@ def test_eval_reads_every_assistant_turn(tmp_path: Path):
     assert summary["by_action"]["done"]["action_match_pct"] == 100.0
     assert summary["total"]["later_think_violation_pct"] == 0.0
     assert len(scored) == 4
+
+
+def test_oracle_replay_retries_the_current_goal(tmp_path: Path):
+    row = with_recovery_and_done(episode(), 3)
+    row["episode"] = "one"
+    (tmp_path / "images").mkdir()
+    Image.new("RGB", (640, 640)).save(tmp_path / "images" / "a.jpg")
+
+    class FakePolicy:
+        def __init__(self):
+            self.answers = iter([
+                '{"action":"pick","object":[100,200]}',
+                '{"action":"push","object":[400,200],"toward":[450,200]}',
+                '{"action":"place","object":[300,200]}',
+                '{"action":"push","object":[400,200],"toward":[450,200]}',
+                '{"action":"done"}',
+            ])
+            self.conversations = []
+
+        def __call__(self, images, conversation, max_new_tokens):
+            self.conversations.append(conversation)
+            return next(self.answers)
+
+    policy = FakePolicy()
+    result = run_episode(policy, row, tmp_path, {}, max_attempts=2)
+    assert result["completed"]
+    assert result["retries"] == 1
+    assert [record["wanted"] for record in result["records"]] == [
+        "pick", "place", "place", "push", "done"]
+    assert "retry" in policy.conversations[2][-1]["content"][0]["text"]
+    assert summarise([result])["oracle_replay_completed_pct"] == 100.0
