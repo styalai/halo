@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import random
 import shutil
 import sys
@@ -198,21 +199,86 @@ def replay_rows(data: Path, out: Path, count: int, seed: int) -> list[dict]:
     return kept
 
 
-def generate(out: Path, start_seed: int, count: int, variant_offset: int = 0) -> list[dict]:
-    rows = []
+def candidates(seed: int, images: str, mount: str) -> dict:
+    """The two multi-turn episodes a scene can teach, as (pick→place) and (+push)."""
+    produced = rows_for_scene(seed, Path(images), mount)
+    finished = [row for row in produced if row["messages"][-1]["role"] == "assistant"]
+    pair = [row for row in finished if len(row["messages"]) == 5]
+    triple = [row for row in finished if len(row["messages"]) >= 7]
+    return {"seed": seed, "pair": pair[0] if pair else None,
+            "triple": triple[0] if triple else None}
+
+
+def generate(out: Path, start_seed: int, count: int, variant_offset: int = 0,
+             push_budget: int | None = None, workers: int = 1) -> list[dict]:
+    """Pick episodes per scene, spending the push budget before falling back to pairs.
+
+    The push cap is a property of the mix, not of the scenes: most scenes can teach a
+    push, so choosing the longest episode every time put 62% of the rows over the limit.
+    """
+    rows: list[dict] = []
+    pushes = 0
     seed = start_seed
     attempts = 0
-    while len(rows) < count and attempts < count * 30:
-        produced = rows_for_scene(seed, out / "images", "/data")
-        compound = [row for row in produced if len(row["messages"]) >= 5
-                    and row["messages"][-1]["role"] == "assistant"]
-        if compound:
-            row = max(compound, key=lambda item: len(item["messages"]))
-            rows.append(with_recovery_and_done(row, len(rows) + variant_offset))
+    while len(rows) < count and attempts < count * 40:
+        found = candidates(seed, str(out / "images"), "/data")
+        room = push_budget is None or pushes < push_budget
+        chosen = found["triple"] if room and found["triple"] else found["pair"]
+        if chosen is not None:
+            row = with_recovery_and_done(chosen, len(rows) + variant_offset)
+            rows.append(row)
+            pushes += int("push" in actions_of(row))
         seed += 1
         attempts += 1
-        if attempts % 10 == 0:
-            print(f"{len(rows)}/{count} episodes, seed {seed}", flush=True)
+        if attempts % 25 == 0:
+            print(f"{len(rows)}/{count} episodes, {pushes} push, seed {seed}", flush=True)
+    if len(rows) != count:
+        raise RuntimeError(f"only generated {len(rows)} of {count} episodes")
+    return rows
+
+
+def generate_parallel(out: Path, start_seed: int, count: int, variant_offset: int = 0,
+                      push_budget: int | None = None, workers: int = 8) -> list[dict]:
+    """Same selection, with scene building spread over worker processes.
+
+    Selection stays in the parent and consumes seeds in order, so the result does not
+    depend on which worker finished first.
+    """
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    images = str(out / "images")
+    seeds = iter(range(start_seed, start_seed + count * 40))
+    rows: list[dict] = []
+    pushes = 0
+    pending: dict[int, object] = {}
+    executor = ProcessPoolExecutor(max_workers=workers,
+                                   mp_context=multiprocessing.get_context("spawn"))
+    try:
+        def submit() -> bool:
+            for candidate in seeds:
+                pending[candidate] = executor.submit(candidates, candidate, images, "/data")
+                return True
+            return False
+
+        for _ in range(workers * 3):
+            if not submit():
+                break
+        while pending and len(rows) < count:
+            seed = min(pending)
+            found = pending.pop(seed).result()
+            submit()
+            room = push_budget is None or pushes < push_budget
+            chosen = found["triple"] if room and found["triple"] else found["pair"]
+            if chosen is not None:
+                row = with_recovery_and_done(chosen, len(rows) + variant_offset)
+                rows.append(row)
+                pushes += int("push" in actions_of(row))
+                if len(rows) % 25 == 0:
+                    print(f"{len(rows)}/{count} episodes, {pushes} push, seed {seed}",
+                          flush=True)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     if len(rows) != count:
         raise RuntimeError(f"only generated {len(rows)} of {count} episodes")
     return rows
@@ -264,14 +330,32 @@ def main() -> None:
     parser.add_argument("--replay-rows", type=int, default=400)
     parser.add_argument("--train-seed", type=int, default=10000)
     parser.add_argument("--validation-seed", type=int, default=20000)
+    parser.add_argument("--workers", type=int, default=0,
+                        help="scene builders in parallel; 0 uses the available CPUs")
     args = parser.parse_args()
+    if args.workers <= 0:
+        args.workers = max(1, min(8, os.cpu_count() or 1))
     out = Path(args.out)
     (out / "images").mkdir(parents=True, exist_ok=True)
-    train = generate(out, args.train_seed, args.train_episodes)
-    validation = generate(out, args.validation_seed, args.validation_episodes,
-                          variant_offset=2)
+    replay: list[dict] = []
     if args.replay_data and args.replay_rows:
-        train.extend(replay_rows(Path(args.replay_data), out, args.replay_rows, 17))
+        replay = replay_rows(Path(args.replay_data), out, args.replay_rows, 17)
+    # Spend the push budget so the finished mix stays under 40% once replay rows land.
+    total = args.train_episodes + len(replay)
+    replay_push = sum("push" in actions_of(row) for row in replay)
+    push_budget = max(0, int(round(0.36 * total)) - replay_push)
+    print(f"push budget {push_budget} episodes, {replay_push} replay pushes, "
+          f"{total} rows", flush=True)
+    if args.workers > 1:
+        train = generate_parallel(out, args.train_seed, args.train_episodes,
+                                  push_budget=push_budget, workers=args.workers)
+    else:
+        train = generate(out, args.train_seed, args.train_episodes,
+                         push_budget=push_budget)
+    validation = generate_parallel(out, args.validation_seed, args.validation_episodes,
+                                   variant_offset=2, push_budget=None,
+                                   workers=max(1, args.workers))
+    train.extend(replay)
     random.Random(23).shuffle(train)
     summary = validate(train, validation)
     write_split(train, out, "train")

@@ -5,7 +5,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from tools.build_multiturn import actions_of, with_recovery_and_done
+from tools import build_multiturn
+from tools.build_multiturn import actions_of, generate, with_recovery_and_done
 from tools.eval_multiturn import records_for, score
 from tools.replay_multiturn import run_episode, summarise
 from vla.primitives import SYSTEM
@@ -74,6 +75,19 @@ def test_eval_reads_every_assistant_turn(tmp_path: Path):
     assert summary["by_action"]["done"]["action_match_pct"] == 100.0
     assert summary["total"]["later_think_violation_pct"] == 0.0
     assert len(scored) == 4
+
+
+def test_the_push_budget_stops_the_mix_going_over_the_limit(tmp_path: Path, monkeypatch):
+    triple = episode()                        # pick, place, push
+    pair = episode()
+    pair["messages"] = pair["messages"][:5]   # pick, place
+    monkeypatch.setattr(build_multiturn, "candidates",
+                        lambda seed, images, mount: {"seed": seed, "pair": pair,
+                                                     "triple": triple})
+    rows = generate(tmp_path, 100, 6, push_budget=2)
+    assert len(rows) == 6
+    assert sum("push" in actions_of(row) for row in rows) == 2
+    assert [len(actions_of(row)) for row in rows] == [5, 5, 3, 3, 3, 3]
 
 
 def test_oracle_replay_retries_the_current_goal(tmp_path: Path):
