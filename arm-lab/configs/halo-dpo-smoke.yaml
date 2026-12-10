@@ -1,0 +1,45 @@
+# DPO on measured preferences: a passing contract answer as chosen, a failing one as
+# rejected, from the same frame. Built by tools/rejection_sft.py.
+#
+#   cd /data && halo launch dpo /workspace/arm-lab/configs/halo-dpo-contract.yaml \
+#       -- --dataset=/tmp/rejection/dpo.jsonl --max_steps=50 --output_dir=/tmp/dpo \
+#          --report_to=none
+
+# --- Model ---
+model_name_or_path: styal/pointing-halo-contract-thinking-merged
+use_liger_kernel: false
+
+# --- Dataset ---
+dataset: styal/pointing-contract-dpo-smoke
+test_size: null
+
+# --- LoRA ---
+use_peft: true
+lora_r: 8
+lora_alpha: 16
+lora_dropout: 0.05
+lora_target_modules: '.*(vision_tower\.transformer\.layers\.\d+\.attention\.(q_proj|k_proj|v_proj|o_proj)|language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj)))'
+
+# --- DPO ---
+beta: 0.1
+loss_type: sigmoid
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 5.0e-07
+lr_scheduler_type: cosine
+warmup_steps: 5
+max_length: 3072
+max_steps: 2
+
+# --- Output ---
+output_dir: /tmp/dpo-smoke
+eval_strategy: "no"
+save_strategy: "no"
+report_to: none
+
+# --- Data loading ---
+dataloader_num_workers: 2
+

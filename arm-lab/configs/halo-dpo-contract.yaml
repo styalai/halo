@@ -10,7 +10,7 @@ model_name_or_path: styal/pointing-halo-contract-thinking-merged
 use_liger_kernel: false
 
 # --- Dataset ---
-dataset: /tmp/rejection/dpo.jsonl
+dataset: styal/pointing-contract-dpo
 test_size: null
 
 # --- LoRA ---
@@ -43,5 +43,3 @@ report_to: none
 # --- Data loading ---
 dataloader_num_workers: 2
 
-# --- Chat template ---
-assistant_message_template: "[/INST]"
