@@ -85,7 +85,7 @@ HOLD_OUT = 4        # poses never used in the fit
 MIN_CLICKS = 10     # the matrix needs more points than unknowns, with room to hold out
 MAX_HELD_ERROR = 8.0  # pixels: above this the camera does not predict unseen poses
 CONTACT_MM = 28.0     # the competition gate: a touch this close counts
-PICK_CONTACT_MM = 12.0  # a jaw tip this close to a cube is on it; empty bench reads 170 mm
+PICK_CONTACT_MM = 20.0  # a 30 mm cube: the tip within 20 mm is on it; empty bench reads 170 mm
 HOLD_CLOSURE = 92.0   # a 30 mm cube stops the jaws well before this; above it they shut
 MAX_TRIES = 6         # a decision, a check, and five corrections
 
@@ -1065,7 +1065,9 @@ class Lab:
         name = min(cubes, key=lambda key: np.linalg.norm(here - cubes[key]))
         self.contact_mm = 1e3 * float(np.linalg.norm(here - cubes[name]))
         self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
-                      "contact_mm": self.contact_mm, "settle_steps": 8, "ready": True}
+                      "contact_mm": self.contact_mm,
+                      "closed_pct": 100.0 * self.measured_grip(),
+                      "settle_steps": 8, "ready": True}
 
     def _score_carry(self) -> None:
         now = self.scene.state().cubes.get(self.carry["name"])
@@ -1106,8 +1108,11 @@ class Lab:
             if self.carry.get("kind") == "touch" and not np.isfinite(closest):
                 closest = float(np.linalg.norm(where - self.carry["point"]))
             if self.carry.get("kind") == "pick" and self.carry.get("contact_mm") is not None:
-                # the lift moves the cube; the grasp is judged where it closed
+                # the lift moves the cube and squeezes the jaws; the grasp is judged at
+                # the close, not after the carry
                 self.contact_mm = float(self.carry["contact_mm"])
+                if self.carry.get("closed_pct") is not None:
+                    self.closed_pct = float(self.carry["closed_pct"])
             else:
                 self.contact_mm = (1e3 * closest
                                    if self.carry.get("kind") == "touch"
