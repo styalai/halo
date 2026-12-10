@@ -91,9 +91,13 @@ def action_json(action: str, u: float | None = None, v: float | None = None,
         body = {"action": "jaw", "closed": bool(closed),
                 "rotation": round(float(rotation), 1)}
     else:
-        body = {"action": action, "object": [int(round(u)), int(round(v))]}
+        # A projection just inside the frame can round to 640, which the contract refuses.
+        # Clamping keeps every label inside the picture the model is asked about.
+        body = {"action": action, "object": [int(min(round(u), SIZE - 1)),
+                                             int(min(round(v), SIZE - 1))]}
         if toward is not None:
-            body["toward"] = [int(round(toward[0])), int(round(toward[1]))]
+            body["toward"] = [int(min(round(toward[0]), SIZE - 1)),
+                              int(min(round(toward[1]), SIZE - 1))]
     return json.dumps(body, separators=(",", ":"))
 
 

@@ -31,11 +31,21 @@ from tools.multiturn_format import (DONE, LATER, actions_of, feedback, image_of,
 
 
 def with_recovery_and_done(source: dict, variant: int) -> dict:
-    """Copy one teacher episode, injecting at most one failed action before completion."""
+    """Copy one teacher episode, injecting at most one failed action before completion.
+
+    Every assistant turn must parse. A label the contract refuses (a pixel that rounds to
+    640, say) would leave fewer actions than turns, and the retry injection would index
+    past the end — the crash that cost a full build. It is refused here instead.
+    """
     source = json.loads(json.dumps(source))
     row = {"seed": int(source["seed"]), "messages": source["messages"][:3]}
     original = source["messages"][3:]
     actions = actions_of(source)
+    # actions_of reads the whole row, and the first decision (index 2) is not in `original`
+    turns = sum(1 for message in original if message["role"] == "assistant")
+    if len(actions) != 1 + turns:
+        raise ValueError(f"episode {source.get('seed')} has {1 + turns} turns but "
+                         f"{len(actions)} readable actions")
     recovery = ("pick", "place", "push")[variant % 3] if variant % 8 < 3 else "none"
     if recovery not in actions:
         recovery = "none"
@@ -46,11 +56,13 @@ def with_recovery_and_done(source: dict, variant: int) -> dict:
         row["messages"].append(feedback(row["messages"][1], last, LATER[variant % 4]))
         row["messages"].append(plain_copy(row["messages"][2]))
         injected = True
-    for position, message in enumerate(original):
+    seen = 1                      # skip the first decision, which is already in the row
+    for message in original:
         if message["role"] == "user":
             row["messages"].append(message)
             continue
-        action = actions[(position + 1) // 2]
+        action = actions[seen]
+        seen += 1
         row["messages"].append(message)
         if action == recovery and not injected:
             # The repeated answer is deliberate: the failed subgoal is still current.
@@ -214,20 +226,29 @@ def generate(out: Path, start_seed: int, count: int, variant_offset: int = 0,
     """
     rows: list[dict] = []
     pushes = 0
+    skipped = 0
     seed = start_seed
     attempts = 0
     while len(rows) < count and attempts < count * 40:
         found = candidates(seed, str(out / "images"), "/data")
         kind, chosen = _choose(found, len(rows) + variant_offset, pushes, push_budget)
         if chosen is not None:
-            row = with_recovery_and_done(chosen, len(rows) + variant_offset)
-            row["kind"] = kind
-            rows.append(row)
-            pushes += int("push" in actions_of(row))
+            try:
+                row = with_recovery_and_done(chosen, len(rows) + variant_offset)
+            except ValueError:
+                skipped += 1            # one broken scene must not end a two hour build
+            else:
+                row["kind"] = kind
+                rows.append(row)
+                pushes += int("push" in actions_of(row))
         seed += 1
         attempts += 1
         if attempts % 25 == 0:
             print(f"{len(rows)}/{count} episodes, {pushes} push, seed {seed}", flush=True)
+    if skipped:
+        print(f"skipped {skipped} scenes with an unreadable label", flush=True)
+    if skipped > max(3, int(0.05 * count)):
+        raise RuntimeError(f"{skipped} of {skipped + len(rows)} scenes had a broken label")
     if len(rows) != count:
         raise RuntimeError(f"only generated {len(rows)} of {count} episodes")
     return rows
@@ -247,6 +268,7 @@ def generate_parallel(out: Path, start_seed: int, count: int, variant_offset: in
     seeds = iter(range(start_seed, start_seed + count * 40))
     rows: list[dict] = []
     pushes = 0
+    skipped = 0
     pending: dict[int, object] = {}
     executor = ProcessPoolExecutor(max_workers=workers,
                                    mp_context=multiprocessing.get_context("spawn"))
@@ -266,15 +288,24 @@ def generate_parallel(out: Path, start_seed: int, count: int, variant_offset: in
             submit()
             kind, chosen = _choose(found, len(rows) + variant_offset, pushes, push_budget)
             if chosen is not None:
-                row = with_recovery_and_done(chosen, len(rows) + variant_offset)
-                row["kind"] = kind
-                rows.append(row)
-                pushes += int("push" in actions_of(row))
+                try:
+                    row = with_recovery_and_done(chosen, len(rows) + variant_offset)
+                except ValueError:
+                    skipped += 1        # one broken scene must not end a two hour build
+                    row = None
+                if row is not None:
+                    row["kind"] = kind
+                    rows.append(row)
+                    pushes += int("push" in actions_of(row))
                 if len(rows) % 25 == 0:
                     print(f"{len(rows)}/{count} episodes, {pushes} push, seed {seed}",
                           flush=True)
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
+    if skipped:
+        print(f"skipped {skipped} scenes with an unreadable label", flush=True)
+    if skipped > max(3, int(0.05 * count)):
+        raise RuntimeError(f"{skipped} of {skipped + len(rows)} scenes had a broken label")
     if len(rows) != count:
         raise RuntimeError(f"only generated {len(rows)} of {count} episodes")
     return rows

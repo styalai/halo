@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from PIL import Image
 
 from tools import build_multiturn
@@ -78,6 +80,43 @@ def test_eval_reads_every_assistant_turn(tmp_path: Path):
     assert summary["by_action"]["done"]["action_match_pct"] == 100.0
     assert summary["total"]["later_think_violation_pct"] == 0.0
     assert len(scored) == 4
+
+
+def test_a_pixel_that_rounds_to_the_edge_stays_inside_the_picture():
+    from tools.build_contract_thinking import action_json
+    from vla.primitives import parse_primitive
+
+    answer = parse_primitive(action_json("pick", u=639.6, v=639.6))
+    assert answer.usable
+    assert answer.primitive.object == (639.0, 639.0)
+
+
+def test_an_episode_with_an_unreadable_turn_is_refused_not_indexed_past():
+    row = episode()
+    row["messages"][6] = assistant('{"action":"push","object":[640,200],'
+                                   '"toward":[450,200]}')
+    with pytest.raises(ValueError, match="readable actions"):
+        with_recovery_and_done(row, 0)
+
+
+def test_one_broken_scene_does_not_end_the_build(tmp_path: Path, monkeypatch):
+    good = relational_pair(episode())
+
+    def broken(seed, images, mount):
+        row = json.loads(json.dumps(good))
+        row["messages"][4] = assistant('{"action":"place","object":[700,200]}')
+        return {"seed": seed, "box": None, "rel": row, "triple": None}
+
+    calls = {"n": 0}
+
+    def candidates(seed, images, mount):
+        calls["n"] += 1
+        return broken(seed, images, mount) if calls["n"] == 3 else {
+            "seed": seed, "box": None, "rel": good, "triple": None}
+
+    monkeypatch.setattr(build_multiturn, "candidates", candidates)
+    rows = generate(tmp_path, 400, 6)
+    assert len(rows) == 6          # the broken scene was skipped, the build went on
 
 
 def test_a_relational_pair_drops_the_push_clause_and_keeps_two_goals():
