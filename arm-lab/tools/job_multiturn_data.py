@@ -23,12 +23,12 @@ cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
 echo "cpus $(nproc)"
 python tools/build_multiturn.py --out /output --replay-data /replay \
-    --train-episodes 1000 --validation-episodes 120 --replay-rows 400
+    --train-episodes 1600 --validation-episodes 150 --replay-rows 400
 python - <<'PY2'
 from huggingface_hub import HfApi
 api=HfApi()
-api.create_repo('styal/pointing-contract-multiturn',repo_type='dataset',private=True,exist_ok=True)
-api.upload_folder(repo_id='styal/pointing-contract-multiturn',repo_type='dataset',folder_path='/output',commit_message='Multi-goal continuation, recovery and completion episodes')
+api.create_repo('styal/pointing-contract-multiturn-v2',repo_type='dataset',private=True,exist_ok=True)
+api.upload_folder(repo_id='styal/pointing-contract-multiturn-v2',repo_type='dataset',folder_path='/output',commit_message='Relational placement majority, wider gaps and more phrases')
 print('uploaded multiturn dataset',flush=True)
 PY2
 python tools/check_multiturn.py --data /output --model styal/pointing-halo-contract-thinking-merged --split train --max-length 4096 --out /output/preflight-train.json
@@ -36,7 +36,7 @@ python tools/check_multiturn.py --data /output --model styal/pointing-halo-contr
 python - <<'PY2'
 from huggingface_hub import HfApi
 api=HfApi()
-api.upload_folder(repo_id='styal/pointing-contract-multiturn',repo_type='dataset',folder_path='/output',commit_message='Token-length preflight for both splits')
+api.upload_folder(repo_id='styal/pointing-contract-multiturn-v2',repo_type='dataset',folder_path='/output',commit_message='Token-length preflight for both splits')
 print('uploaded preflight',flush=True)
 PY2
 '''

@@ -6,7 +6,8 @@ from pathlib import Path
 from PIL import Image
 
 from tools import build_multiturn
-from tools.build_multiturn import actions_of, generate, with_recovery_and_done
+from tools.build_multiturn import (actions_of, generate, relational_pair,
+                                   with_recovery_and_done)
 from tools.eval_multiturn import records_for, score
 from tools.replay_multiturn import run_episode, summarise
 from vla.primitives import SYSTEM
@@ -19,7 +20,9 @@ def user(text: str, image: bool = True) -> dict:
 
 
 def assistant(action: str, think: bool = False) -> dict:
-    prefix = "[THINK]\nscene: three objects.\nplan: pick, place, push.[/THINK]\n" if think else ""
+    prefix = ("[THINK]\nscene: three objects.\nplan: Pick the red cube, carry it left of the "
+              "blue cube, lower it, and release it. Then push the green cube near the "
+              "box.\n[/THINK]\n") if think else ""
     return {"role": "assistant", "content": [{"type": "text", "text": prefix + action}]}
 
 
@@ -77,17 +80,29 @@ def test_eval_reads_every_assistant_turn(tmp_path: Path):
     assert len(scored) == 4
 
 
-def test_the_push_budget_stops_the_mix_going_over_the_limit(tmp_path: Path, monkeypatch):
-    triple = episode()                        # pick, place, push
-    pair = episode()
-    pair["messages"] = pair["messages"][:5]   # pick, place
+def test_a_relational_pair_drops_the_push_clause_and_keeps_two_goals():
+    row = relational_pair(episode())
+    assert actions_of(row) == ["pick", "place"]
+    task = row["messages"][1]["content"][-1]["text"]
+    assert "then push" not in task and "put the red cube left of the blue cube" in task
+    plan = row["messages"][2]["content"][0]["text"]
+    assert "Then push" not in plan and "Pick the red cube" in plan
+    assert len(row["messages"]) == 5
+
+
+def test_the_mix_makes_relational_placement_the_majority(tmp_path: Path, monkeypatch):
+    box = episode()
+    box["messages"] = episode()["messages"][:5]
+    rel = relational_pair(episode())
+    triple = episode()
     monkeypatch.setattr(build_multiturn, "candidates",
-                        lambda seed, images, mount: {"seed": seed, "pair": pair,
-                                                     "triple": triple})
-    rows = generate(tmp_path, 100, 6, push_budget=2)
-    assert len(rows) == 6
+                        lambda seed, images, mount: {"seed": seed, "box": box,
+                                                     "rel": rel, "triple": triple})
+    rows = generate(tmp_path, 200, 8, push_budget=2)
+    kinds = [row["kind"] for row in rows]
+    assert kinds.count("rel") == 4 and kinds.count("box") == 2
+    assert kinds.count("triple") == 2      # the budget allows exactly two
     assert sum("push" in actions_of(row) for row in rows) == 2
-    assert [len(actions_of(row)) for row in rows] == [5, 5, 3, 3, 3, 3]
 
 
 def test_oracle_replay_retries_the_current_goal(tmp_path: Path):

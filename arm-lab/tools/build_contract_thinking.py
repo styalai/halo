@@ -279,7 +279,9 @@ def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
         place_pixel = None
         for turn in range(4):
             candidate_dir = ("left", "right", "near", "far")[(seed + turn) % 4]
-            for offset in (0.09, 0.07, 0.11):
+            # A narrow band of gaps taught one distance; a close "right next to" and a
+            # far "across from" are both asked for, so the model sees the range.
+            for offset in (0.05, 0.07, 0.09, 0.12, 0.16):
                 candidate = np.asarray(world_b, dtype=float).copy()
                 candidate[:2] += vectors[candidate_dir][:2] * offset
                 candidate[2] = 0.019
@@ -301,8 +303,14 @@ def rows_for_scene(seed: int, images: Path, mount: str) -> list[dict]:
                 name_a = object_name(prop_a)
                 name_b = object_name(prop_b)
                 third = visible_props[2] if len(visible_props) > 2 else None
-                task = f"put the {name_a} {direction} of the {name_b}"
-                plan = (f"Pick the {name_a}, carry it {direction} of the {name_b}, "
+                # "near of the prism" is not English: near and far take their own phrasing.
+                relation = {"left": f"left of the {name_b}", "right": f"right of the {name_b}",
+                            "near": f"near the {name_b}",
+                            "far": f"far from the {name_b}"}[direction]
+                wording = ("put the {a} {d}", "place the {a} {d}", "move the {a} {d}",
+                           "set the {a} {d}")
+                task = wording[seed % len(wording)].format(a=name_a, d=relation)
+                plan = (f"Pick the {name_a}, carry it {relation}, "
                         f"lower it, and release it.")
                 if third is not None:
                     task += f", then push the {object_name(third[0])} near the box"

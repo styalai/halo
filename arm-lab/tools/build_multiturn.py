@@ -133,8 +133,42 @@ def replay_rows(data: Path, out: Path, count: int, seed: int) -> list[dict]:
     return kept
 
 
+PUSH_CLAUSE = (", then push", ", and after that push", "; next, push")
+
+
+def relational_pair(triple: dict) -> dict | None:
+    """Cut a pick→place→push episode down to pick→place, dropping the push clause.
+
+    The compound row is built as [pick, place, push]; its first five messages are already
+    a complete relational placement, but the instruction still asks for the push. Keeping
+    that text would teach the model to stop in the middle of its own plan.
+    """
+    messages = triple["messages"]
+    if len(messages) < 5:
+        return None
+    row = {"seed": triple["seed"], "messages": json.loads(json.dumps(messages[:5]))}
+    for part in row["messages"][1]["content"]:
+        if part["type"] != "text":
+            continue
+        head, _, rest = part["text"].partition("\n")
+        for clause in PUSH_CLAUSE:
+            if clause in head:
+                head = head.split(clause, 1)[0]
+                break
+        part["text"] = f"{head}\n{rest}"
+    # The think block and the action JSON share one part, so cut the plan line only:
+    # splitting the whole part at " Then push" would delete the action with it.
+    think_part = row["messages"][2]["content"][0]
+    lines = think_part["text"].split("\n")
+    for index, line in enumerate(lines):
+        if line.startswith("plan:") and " Then push the " in line:
+            lines[index] = line.split(" Then push the ", 1)[0]
+    think_part["text"] = "\n".join(lines)
+    return row
+
+
 def candidates(seed: int, images: str, mount: str) -> dict:
-    """The two multi-turn episodes a scene can teach, as (pick→place) and (+push).
+    """What one scene can teach: a box placement, a relational one, and a push episode.
 
     The simulator import is lazy so this module stays importable in the GPU eval job.
     """
@@ -144,8 +178,31 @@ def candidates(seed: int, images: str, mount: str) -> dict:
     finished = [row for row in produced if row["messages"][-1]["role"] == "assistant"]
     pair = [row for row in finished if len(row["messages"]) == 5]
     triple = [row for row in finished if len(row["messages"]) >= 7]
-    return {"seed": seed, "pair": pair[0] if pair else None,
-            "triple": triple[0] if triple else None}
+    # A scene with only two props already yields a relational pair; it just has no push
+    # to cut, so it arrives as a five-message row whose instruction never says "box".
+    box_rows = [row for row in pair if "box" in task_of(row)]
+    short_rel = [row for row in pair if "box" not in task_of(row)]
+    rel = relational_pair(triple[0]) if triple else (short_rel[0] if short_rel else None)
+    return {"seed": seed, "box": box_rows[0] if box_rows else None,
+            "rel": rel, "triple": triple[0] if triple else None}
+
+
+# Relational placement is the worst action and the rarest in the first set, so it is half
+# the mix. Box placement and push each keep a quarter.
+ORDER = ("rel", "box", "rel", "triple")
+
+
+def _choose(found: dict, index: int, pushes: int,
+            push_budget: int | None) -> tuple[str | None, dict | None]:
+    for shift in range(len(ORDER)):
+        kind = ORDER[(index + shift) % len(ORDER)]
+        row = found.get(kind)
+        if row is None:
+            continue
+        if kind == "triple" and push_budget is not None and pushes >= push_budget:
+            continue
+        return kind, row
+    return None, None
 
 
 def generate(out: Path, start_seed: int, count: int, variant_offset: int = 0,
@@ -161,10 +218,10 @@ def generate(out: Path, start_seed: int, count: int, variant_offset: int = 0,
     attempts = 0
     while len(rows) < count and attempts < count * 40:
         found = candidates(seed, str(out / "images"), "/data")
-        room = push_budget is None or pushes < push_budget
-        chosen = found["triple"] if room and found["triple"] else found["pair"]
+        kind, chosen = _choose(found, len(rows) + variant_offset, pushes, push_budget)
         if chosen is not None:
             row = with_recovery_and_done(chosen, len(rows) + variant_offset)
+            row["kind"] = kind
             rows.append(row)
             pushes += int("push" in actions_of(row))
         seed += 1
@@ -207,10 +264,10 @@ def generate_parallel(out: Path, start_seed: int, count: int, variant_offset: in
             seed = min(pending)
             found = pending.pop(seed).result()
             submit()
-            room = push_budget is None or pushes < push_budget
-            chosen = found["triple"] if room and found["triple"] else found["pair"]
+            kind, chosen = _choose(found, len(rows) + variant_offset, pushes, push_budget)
             if chosen is not None:
                 row = with_recovery_and_done(chosen, len(rows) + variant_offset)
+                row["kind"] = kind
                 rows.append(row)
                 pushes += int("push" in actions_of(row))
                 if len(rows) % 25 == 0:
@@ -256,6 +313,7 @@ def validate(train: list[dict], validation: list[dict]) -> dict:
         "push_rows": push_rows,
         "push_pct": round(push_pct, 1),
         "recovery": dict(Counter(row.get("recovery", "replay") for row in train)),
+        "kind": dict(Counter(row.get("kind", "replay") for row in train)),
         "turns": dict(Counter(len(actions_of(row)) for row in train)),
     }
 
@@ -264,8 +322,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True)
     parser.add_argument("--replay-data", default="")
-    parser.add_argument("--train-episodes", type=int, default=1000)
-    parser.add_argument("--validation-episodes", type=int, default=120)
+    parser.add_argument("--train-episodes", type=int, default=1600)
+    parser.add_argument("--validation-episodes", type=int, default=150)
     parser.add_argument("--replay-rows", type=int, default=400)
     parser.add_argument("--train-seed", type=int, default=10000)
     parser.add_argument("--validation-seed", type=int, default=20000)
