@@ -22,8 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from PIL import Image
 
-from tools.build_multiturn import feedback
-from tools.eval_multiturn import distance, image_paths, prompt_of, text_of
+from tools.eval_multiturn import distance, image_paths, prompt_of
+from tools.multiturn_format import feedback, text_of
 from vla.policy import VlmPolicy
 from vla.primitives import parse_primitive
 

@@ -26,72 +26,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.build_contract_thinking import rows_for_scene
-from vla.primitives import parse_primitive
-
-DONE = {"role": "assistant", "content": [{"type": "text", "text": '{"action":"done"}'}]}
-LATER = ("continue with the plan", "keep going", "do the next step", "finish the plan")
-WORDINGS = (
-    ("put the ", "place the "),
-    ("put the ", "move the "),
-    (", then push ", ", and after that push "),
-    (", then push ", "; next, push "),
-)
-
-
-def image_of(message: dict) -> str | None:
-    return next((part["image"] for part in message["content"]
-                 if part.get("type") == "image"), None)
-
-
-def assistant_text(message: dict) -> str:
-    return next(part["text"] for part in message["content"] if part["type"] == "text")
-
-
-def actions_of(row: dict) -> list[str]:
-    actions = []
-    for message in row["messages"]:
-        if message["role"] != "assistant":
-            continue
-        parsed = parse_primitive(assistant_text(message))
-        if parsed.usable:
-            actions.append(parsed.primitive.action)
-    return actions
-
-
-def plain_copy(message: dict) -> dict:
-    parsed = parse_primitive(assistant_text(message))
-    if not parsed.usable:
-        raise ValueError("cannot repeat an unusable assistant action")
-    text = json.dumps(parsed.primitive.as_object(), separators=(",", ":"))
-    return {"role": "assistant", "content": [{"type": "text", "text": text}]}
-
-
-def feedback(previous_user: dict, last: str, wording: str, image: bool = False) -> dict:
-    """Execution feedback only: no remaining-plan or next-subgoal hint."""
-    old = next(part["text"] for part in previous_user["content"] if part["type"] == "text")
-    state = old.split("\n", 1)[1] if "\n" in old else old
-    state = state.split("Last command:", 1)[0].rstrip()
-    content = []
-    path = image_of(previous_user)
-    if image and path is not None:
-        content.append({"type": "image", "image": path})
-    content.append({"type": "text", "text": (
-        f"Task: {wording}\n{state}\nLast command: {last}")})
-    return {"role": "user", "content": content}
-
-
-def reword_task(row: dict, variant: int) -> None:
-    message = row["messages"][1]
-    for part in message["content"]:
-        if part["type"] != "text":
-            continue
-        head, rest = part["text"].split("\n", 1)
-        task = head.removeprefix("Task: ")
-        old, new = WORDINGS[variant % len(WORDINGS)]
-        if old in task:
-            task = task.replace(old, new, 1)
-        part["text"] = f"Task: {task}\n{rest}"
+from tools.multiturn_format import (DONE, LATER, actions_of, feedback, image_of,
+                                    plain_copy, reword_task, task_of, text_of)
 
 
 def with_recovery_and_done(source: dict, variant: int) -> dict:
@@ -137,8 +73,7 @@ def with_recovery_and_done(source: dict, variant: int) -> dict:
                 part["text"] = part["text"].replace("Jaw closure: 100% closed",
                                                     "Jaw closure: 0% closed")
     reword_task(row, variant)
-    row["task"] = next(part["text"] for part in row["messages"][1]["content"]
-                       if part["type"] == "text").splitlines()[0].removeprefix("Task: ")
+    row["task"] = task_of(row)
     row["episode"] = f"{row['seed']}-{variant}"
     row["recovery"] = recovery
     row["goals"] = actions + ["done"]
@@ -189,8 +124,7 @@ def replay_rows(data: Path, out: Path, count: int, seed: int) -> list[dict]:
     kept = rows[:count]
     for index, row in enumerate(kept):
         row = json.loads(json.dumps(row))
-        row["task"] = next(part["text"] for part in row["messages"][1]["content"]
-                           if part["type"] == "text").splitlines()[0].removeprefix("Task: ")
+        row["task"] = task_of(row)
         row["episode"] = f"replay-{row['seed']}-{index}"
         row["recovery"] = "replay"
         row["goals"] = actions_of(row)
@@ -200,7 +134,12 @@ def replay_rows(data: Path, out: Path, count: int, seed: int) -> list[dict]:
 
 
 def candidates(seed: int, images: str, mount: str) -> dict:
-    """The two multi-turn episodes a scene can teach, as (pick→place) and (+push)."""
+    """The two multi-turn episodes a scene can teach, as (pick→place) and (+push).
+
+    The simulator import is lazy so this module stays importable in the GPU eval job.
+    """
+    from tools.build_contract_thinking import rows_for_scene
+
     produced = rows_for_scene(seed, Path(images), mount)
     finished = [row for row in produced if row["messages"][-1]["role"] == "assistant"]
     pair = [row for row in finished if len(row["messages"]) == 5]
@@ -294,9 +233,9 @@ def validate(train: list[dict], validation: list[dict]) -> dict:
         if roles[0] != "system" or roles[1:] != ["user", "assistant"] * ((len(roles) - 1) // 2):
             raise ValueError("messages do not alternate user and assistant")
         answers = [message for message in row["messages"] if message["role"] == "assistant"]
-        if "[THINK]" not in assistant_text(answers[0]):
+        if "[THINK]" not in text_of(answers[0]):
             raise ValueError("the first decision has no think block")
-        if any("[THINK]" in assistant_text(message) for message in answers[1:]):
+        if any("[THINK]" in text_of(message) for message in answers[1:]):
             raise ValueError("a later decision repeats the think block")
         if len(row["messages"]) > 3 and actions_of(row)[-1] != "done":
             raise ValueError("a multi-goal episode has no completion decision")
