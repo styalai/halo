@@ -44,7 +44,7 @@ def main() -> None:
     policy = VlmPolicy(args.model, device=args.device, max_new_tokens=192)
     policy.processor.image_processor.size = {"longest_edge": 640}
     pool = RolloutPool(args.workers)
-    kept, tried = [], 0
+    kept, pairs, tried = [], [], 0
     try:
         for number, row in enumerate(rows):
             image, conversation = prompt_parts(row, data)
@@ -58,13 +58,23 @@ def main() -> None:
                     for index, primitive in enumerate(primitives) if primitive]
             results = pool.collect(pool.submit(jobs)) if jobs else {}
             tried += len(answers)
+            passes, fails = [], []
             for index, answer in enumerate(answers):
                 score = reward(primitives[index],
                                results.get(f"{number}:{index}", {}), label, answer)
                 if score >= 0.999:
+                    passes.append(answer)
                     kept.append({"messages": [row["messages"][0], row["messages"][1],
                                               {"role": "assistant", "content": [
                                                   {"type": "text", "text": answer}]}]})
+                else:
+                    fails.append(answer)
+            if passes and fails:
+                image = next(part["image"] for part in row["messages"][1]["content"]
+                             if part["type"] == "image")
+                pairs.append({"prompt": [row["messages"][0], row["messages"][1]],
+                              "chosen": passes[0], "rejected": fails[0],
+                              "images": [image]})
             if (number + 1) % 10 == 0:
                 print(f"{number + 1}/{len(rows)} prompts, {len(kept)} kept", flush=True)
     finally:
@@ -73,8 +83,10 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "train.jsonl").write_text(
         "\n".join(json.dumps(row) for row in kept) + "\n")
-    print(f"kept {len(kept)} of {tried} samples ({100.0 * len(kept) / max(1, tried):.1f}%)",
-          flush=True)
+    (out / "dpo.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in pairs) + "\n")
+    print(f"kept {len(kept)} of {tried} samples ({100.0 * len(kept) / max(1, tried):.1f}%), "
+          f"{len(pairs)} preference pairs", flush=True)
 
 
 if __name__ == "__main__":
