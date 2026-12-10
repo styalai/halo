@@ -159,6 +159,9 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=120)
     parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--image-size", type=int, default=0,
+                        help="longest_edge override; 0 keeps the processor default the "
+                             "model was trained with (1540 for Ministral)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     data = Path(args.data)
@@ -166,6 +169,9 @@ def main() -> None:
             (data / f"{args.split}.jsonl").read_text().splitlines()][:args.limit]
     print(f"{len(rows)} episodes from {args.split}, model {args.model}", flush=True)
     policy = VlmPolicy(args.model, device=args.device, max_new_tokens=192)
+    if args.image_size:
+        policy.processor.image_processor.size = {"longest_edge": int(args.image_size)}
+        print(f"image longest_edge forced to {args.image_size}", flush=True)
     summary, records = score(policy, data, rows, args.batch)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
