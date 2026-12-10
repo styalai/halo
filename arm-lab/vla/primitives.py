@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-ACTIONS = ("touch", "go", "pick", "place", "push", "jaw")
+ACTIONS = ("touch", "go", "pick", "place", "push", "jaw", "done")
 SIZE = 640
 ROLL_LIMIT_DEG = (-157.0, 163.0)
 SYSTEM = f"""You control a 6-DOF SO-101 arm over a table with small objects and an open
@@ -36,17 +36,20 @@ be. `object` is that pixel. It is not a direction, not a label and not a pixel f
 resized, cropped or normalized copy: use the input image coordinate system.
 
 - "pick": put the jaw tip at the centre of the object to grab.
-- "place": put the object already held in the jaws inside the box at that pixel.
+- "place": put the object already held in the jaws at that pixel, either inside the
+  box or beside another object as the instruction asks.
 - "touch": put the jaw tip on the centre of the spot to touch.
 - "go": move the jaw tip to hover over that pixel.
 - "push": put the jaw tip at `object`, then move the object toward the pixel `toward`.
 - "jaw": open or close the jaws and set the wrist roll. `closed` is true to shut the
   jaws, false to open them. `rotation` is the absolute wrist roll in degrees, from
   -157 to 163. A jaw action has no object pixel.
+- "done": every requested goal is complete. A done action has no object pixel.
 
 `object` and `toward` are [u, v], with u to the right and v downward. For a push,
 `toward` is a destination on the bench, not a direction in words. Use one action per
-turn. Do not answer with metres, joints or a trajectory.
+turn. Do not answer with joints or a trajectory. Never give a distance in metres or
+centimetres; point in pixels instead.
 
 On the first decision, start with one [THINK] block:
 
@@ -103,6 +106,8 @@ class Primitive:
         action = str(data.get("action", "")).strip().lower()
         if action not in ACTIONS:
             raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
+        if action == "done":
+            return cls(action="done")
         if action == "jaw":
             if not isinstance(data.get("closed"), bool):
                 raise ValueError("a jaw action needs a boolean `closed`")
@@ -127,6 +132,8 @@ class Primitive:
         return cls(action=action, object=point, toward=toward)
 
     def as_object(self) -> dict:
+        if self.action == "done":
+            return {"action": "done"}
         if self.action == "jaw":
             return {"action": "jaw", "closed": bool(self.closed),
                     "rotation": float(self.rotation)}
