@@ -103,6 +103,16 @@ def test_go_hovers_above_the_same_pixel(lab):
     assert float(aimed[2]) > calib_lab.BENCH_Z + 0.010   # the near edge of the reach
 
 
+def test_a_place_is_executed_below_the_pixel_the_model_wrote(lab):
+    """The calibration is applied on execution, so the model's own error stays visible."""
+    _click_the_tip(lab, np.random.default_rng(0))
+    cube = np.asarray(lab.scene.state().cubes["blue_cube"], dtype=float)
+    pixel = lab.scene.project(np.array([cube]), name="front", size=640)[0]
+    lab.command("place", float(pixel[0]), float(pixel[1]))
+    assert lab.target == (int(round(pixel[0])),
+                          int(round(pixel[1] + calib_lab.PLACE_PIXEL_OFFSET[1])))
+
+
 def test_requests_run_in_order_without_a_socket(lab):
     """The HTTP thread only queues; the thread that owns MuJoCo applies. Same code path."""
     _click_the_tip(lab, np.random.default_rng(0))

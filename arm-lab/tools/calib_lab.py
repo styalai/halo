@@ -87,6 +87,13 @@ MAX_HELD_ERROR = 8.0  # pixels: above this the camera does not predict unseen po
 CONTACT_MM = 28.0     # the competition gate: a touch this close counts
 PICK_CONTACT_MM = 20.0  # a 30 mm cube: the tip within 20 mm is on it; empty bench reads 170 mm
 HOLD_CLOSURE = 92.0   # a 30 mm cube stops the jaws well before this; above it they shut
+
+# Where the model points for a place, measured on held-out scenes: it aims 8 px above the
+# spot on the bench. Fitted on half the validation scenes and scored on the other half, the
+# correction moves the place error from 22.5 to 20.4 px (-9.4%); the rest is spread, not
+# offset, so this is a calibration and not a fix. It is applied when the action is
+# executed, never to the answer the model wrote.
+PLACE_PIXEL_OFFSET = (0.0, 8.0)
 MAX_TRIES = 6         # a decision, a check, and five corrections
 
 
@@ -1386,6 +1393,9 @@ class Lab:
         true place: the argument is a pixel and a word, which is what a policy can answer.
         """
         action = action if action in HEIGHTS or action == "push" else "go"
+        if action == "place":
+            u = float(np.clip(u + PLACE_PIXEL_OFFSET[0], 0, SIZE - 1))
+            v = float(np.clip(v + PLACE_PIXEL_OFFSET[1], 0, SIZE - 1))
         self.grasp = None
         # A push aims at the object's own height, not the bench: the ray through a cube
         # meets the table a few centimetres behind it, which is most of a cube.
