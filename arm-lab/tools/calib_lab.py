@@ -1065,7 +1065,7 @@ class Lab:
         name = min(cubes, key=lambda key: np.linalg.norm(here - cubes[key]))
         self.contact_mm = 1e3 * float(np.linalg.norm(here - cubes[name]))
         self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
-                      "settle_steps": 8, "ready": True}
+                      "contact_mm": self.contact_mm, "settle_steps": 8, "ready": True}
 
     def _score_carry(self) -> None:
         now = self.scene.state().cubes.get(self.carry["name"])
@@ -1105,9 +1105,13 @@ class Lab:
             closest = float(self.carry.get("closest", float("inf")))
             if self.carry.get("kind") == "touch" and not np.isfinite(closest):
                 closest = float(np.linalg.norm(where - self.carry["point"]))
-            self.contact_mm = (1e3 * closest
-                               if self.carry.get("kind") == "touch"
-                               else 1e3 * float(np.linalg.norm(where - now)))
+            if self.carry.get("kind") == "pick" and self.carry.get("contact_mm") is not None:
+                # the lift moves the cube; the grasp is judged where it closed
+                self.contact_mm = float(self.carry["contact_mm"])
+            else:
+                self.contact_mm = (1e3 * closest
+                                   if self.carry.get("kind") == "touch"
+                                   else 1e3 * float(np.linalg.norm(where - now)))
             if self.carry.get("kind") == "pick":
                 measured = self.measured_grip()
                 self.carried = False
