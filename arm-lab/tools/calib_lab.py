@@ -1898,7 +1898,8 @@ class Lab:
                     {"role": "user", "content": [{"type": "text", "text": user_text}]},
                     {"role": "assistant", "content": [{"type": "text", "text": answer}]},
                 ]
-                self.model_history = self.model_history[-6:]
+                # Keep the original task and first-turn plan: truncating this list used
+                # to erase them after three decisions, so later turns could not continue.
                 first = False
                 if not parsed.usable:
                     self.model_status = f"answer not executable: {parsed.error}"
