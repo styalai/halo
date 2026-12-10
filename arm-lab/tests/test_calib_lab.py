@@ -36,6 +36,14 @@ def _bisect(lab, cube):
         lab.settle()
 
 
+def test_done_stops_without_moving_the_arm(lab):
+    before = lab.q.copy()
+    lab.request({"primitive": {"action": "done"}})
+    lab.drain()
+    assert lab.message == "plan complete"
+    assert np.array_equal(lab.q, before)
+
+
 def test_control_refuses_before_the_camera_exists(lab):
     assert lab.mode == "calibrate"
     lab.set_mode("control")

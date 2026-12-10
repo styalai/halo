@@ -1626,7 +1626,9 @@ class Lab:
                 elif "primitive" in action:
                     primitive = Primitive.from_object(action["primitive"])
                     self.push_from = None
-                    if primitive.action == "jaw":
+                    if primitive.action == "done":
+                        self.message = "plan complete"
+                    elif primitive.action == "jaw":
                         self.command_jaw(primitive.closed, primitive.rotation)
                     else:
                         self.command(primitive.action, *primitive.object,
@@ -1774,6 +1776,8 @@ class Lab:
                   and abs(actual_roll - want_roll) < 3.0)
             return ok, (f"jaw {'closed' if measured > 0.5 else 'open'} at "
                         f"{actual_roll:+.0f} degrees")
+        if action == "done":
+            return True, "plan complete"
         return True, self.message
 
     def _model_loop(self, stop: threading.Event, task: str, path: str,
@@ -1902,6 +1906,9 @@ class Lab:
                     continue
                 primitive = parsed.primitive
                 self.model_action = primitive.as_object()
+                if primitive.action == "done":
+                    self.model_status = "plan complete"
+                    break
                 self.model_status = f"execute {primitive.action}"
                 before = self.message
                 self.request({"primitive": primitive.as_object()})
@@ -1911,7 +1918,8 @@ class Lab:
                     stop.wait(0.1)
                 self.model_status = f"result: {self.message}"
                 stop.wait(0.3)
-            if mode != "point" or stop.is_set():
+            if ((mode != "point" or stop.is_set())
+                    and self.model_status != "plan complete"):
                 self.model_status = "model stopped"
         except Exception as problem:
             self.model_status = f"model error: {problem}"
