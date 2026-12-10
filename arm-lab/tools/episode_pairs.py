@@ -64,7 +64,7 @@ def place_ok(rollout: Rollout, primitive: dict, before: np.ndarray) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="styal/pointing-halo-contract-thinking-merged")
+    parser.add_argument("--model", default="styal/pointing-halo-multiturn-1e-merged")
     parser.add_argument("--data", default="/data")
     parser.add_argument("--episodes", type=int, default=12)
     parser.add_argument("--k", type=int, default=4)

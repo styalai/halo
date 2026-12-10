@@ -24,7 +24,7 @@ from vla.policy import VlmPolicy
 from vla.primitives import messages, parse_primitive
 
 SIZE = 640
-MODEL_ID = "styal/pointing-halo-contract-thinking-merged"
+MODEL_ID = "styal/pointing-halo-multiturn-1e-merged"
 
 LAB = Lab(seed=2, persist=True)
 LAB.load()

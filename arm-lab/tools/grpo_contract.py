@@ -198,7 +198,7 @@ def sample_answers(policy, image: Image.Image, conversation: list[dict], k: int,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="styal/pointing-halo-contract-thinking-merged")
+    parser.add_argument("--model", default="styal/pointing-halo-multiturn-1e-merged")
     parser.add_argument("--data", default=str(Path(__file__).resolve().parents[1] / "data"
                                               / "pointing-contract-thinking"))
     parser.add_argument("--prompts", type=int, default=8)

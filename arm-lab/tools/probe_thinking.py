@@ -4,7 +4,7 @@ For each row: build the first user turn, let the model answer, then check the th
 block, the JSON, the action and the distance from the labelled pixel.
 
     ./.venv/bin/python tools/probe_thinking.py \
-        --model styal/pointing-halo-contract-thinking-merged \
+        --model styal/pointing-halo-multiturn-1e-merged \
         --data /data --rows 24 --device cuda
 """
 
@@ -41,7 +41,7 @@ def text_of(message: dict) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="styal/pointing-halo-contract-thinking-merged")
+    parser.add_argument("--model", default="styal/pointing-halo-multiturn-1e-merged")
     parser.add_argument("--data", default="data/pointing-contract-thinking")
     parser.add_argument("--split", default="validation")
     parser.add_argument("--rows", type=int, default=24)

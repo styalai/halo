@@ -304,7 +304,7 @@ class Lab:
         self.model_action: dict | None = None
         self.model_status = "model stopped"
         self.model_task = "grab the red cube"
-        self.model_path = "styal/pointing-halo-contract-thinking-merged"
+        self.model_path = "styal/pointing-halo-multiturn-1e-merged"
         self.model_mode = "primitive"  # point: a pixel only; primitive: the full contract
         self.model_intent = "auto"     # auto: the instruction's verb picks the action
         self.reset()
@@ -1680,7 +1680,7 @@ class Lab:
         if self.mode != "control" and self.projection is None and self.persist:
             self.load()                      # the saved camera is the intended default
         self.model_task = str(task).strip() or "grab the red cube"
-        self.model_path = str(path).strip() or "styal/pointing-halo-contract-thinking-merged"
+        self.model_path = str(path).strip() or "styal/pointing-halo-multiturn-1e-merged"
         self.model_mode = "primitive" if str(mode) == "primitive" else "point"
         wanted = str(intent)
         self.model_intent = wanted if wanted in ACTIONS or wanted == "auto" else "auto"
@@ -2106,7 +2106,7 @@ PAGE = """<!doctype html>
     <option value="push far">push the … far</option>
   </select>
   <input id="modelpath" type="text" placeholder="model or adapter"
-         value="styal/pointing-halo-contract-thinking-merged">
+         value="styal/pointing-halo-multiturn-1e-merged">
   <div id="modelrow">
     <select id="modelmode">
       <option value="point">point only</option>

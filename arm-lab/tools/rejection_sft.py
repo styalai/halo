@@ -1,6 +1,6 @@
 """Best-of-K rejection set: sample answers, keep only the ones that pass the arm.
 
-    python tools/rejection_sft.py --data /data --model styal/pointing-halo-contract-thinking-merged \
+    python tools/rejection_sft.py --data /data --model styal/pointing-halo-multiturn-1e-merged \
         --prompts 120 --k 8 --workers 4 --out /tmp/rejection
 
 Writes `<out>/train.jsonl` in the Halo `messages` shape, referencing the original
@@ -27,7 +27,7 @@ from vla.primitives import parse_primitive
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="styal/pointing-halo-contract-thinking-merged")
+    parser.add_argument("--model", default="styal/pointing-halo-multiturn-1e-merged")
     parser.add_argument("--data", default="/data")
     parser.add_argument("--prompts", type=int, default=120)
     parser.add_argument("--k", type=int, default=8)
