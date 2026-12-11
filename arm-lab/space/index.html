@@ -32,6 +32,10 @@
   .cap { font-size:13px; color:var(--dim); margin:6px 0 0; }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
+  .btn { display:inline-block; padding:9px 14px; border-radius:8px; background:var(--accent);
+         color:#fff; font-size:14px; margin:0 6px 8px 0; }
+  .btn:hover { text-decoration:none; opacity:.9; }
+  .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
   footer { margin-top:64px; padding-top:20px; border-top:1px solid var(--line);
            font-size:14px; color:var(--dim); }
 </style>
@@ -48,18 +52,23 @@ Nothing in the model knows where the camera is.</p>
 <div class="grid">
   <div>
     <video src="assets/push.mp4" controls muted playsinline loop></video>
-    <p class="cap"><strong>Push — completed.</strong> The model points behind the cube, the jaws
-    arrive, the object travels. Push succeeds 33 of 44 times on the closed-loop bench.</p>
+    <p class="cap"><strong>Push, red — completed.</strong> 19 mm toward the target, 4 mm off
+    line. Push succeeds 33 of 44 times on the closed-loop bench.</p>
+  </div>
+  <div>
+    <video src="assets/push-green.mp4" controls muted playsinline loop></video>
+    <p class="cap"><strong>Push, green — completed.</strong> 31 mm toward the target, 0 mm off
+    line. Same model, same controller, a different colour and a different scene seed.</p>
   </div>
   <div>
     <video src="assets/pick.mp4" controls muted playsinline loop></video>
     <p class="cap"><strong>Pick — not completed.</strong> The model locates the cube and closes,
-    but the jaws stop at 94–100% with the cube 13–78 mm away: they close on air.
-    0 of 5 pick attempts reached the object. Pick is 7 of 16 on the bench.</p>
+    but the jaws stop at 94–100% with the cube 13–78 mm away: they close on air. 0 of 5 pick
+    attempts reached the object; pick is 7 of 16 on the bench.</p>
   </div>
 </div>
-<p class="cap">Left panel from the bench camera the model sees; the second view in each clip is
-the top camera. Both recorded from the simulator, frame by frame.</p>
+<p class="cap">Each clip is the bench camera the model sees, beside the top camera, recorded
+from the simulator frame by frame. Failures are shown as failures.</p>
 
 <h2>What it has to cope with</h2>
 <p>The training scenes are not four identical cubes. Objects vary in form, colour and size:
@@ -76,6 +85,16 @@ medium or large — with the camera jittered per scene and the arm starting anyw
 <p class="cap">Six of the training scenes, rendered from the same camera the model gets. The
 clips above drive the four standard cubes, which is the bench the closed-loop bench scores;
 driving the drawn props end to end is not finished.</p>
+
+<h2>Try it yourself</h2>
+<p>There is a Colab notebook that runs the model and the simulator on a <strong>free T4</strong>.
+No token, nothing to install: the cell downloads the code bundle and the public checkpoint,
+loads it in float16 and drives the arm.</p>
+<p><a class="btn" href="assets/Armstral.ipynb" download>Download the notebook</a>
+<a class="btn ghost" href="https://colab.research.google.com/#create=true" target="_blank" rel="noopener">Open Colab</a></p>
+<p class="cap">Download the notebook, then in Colab: <em>File → Upload notebook</em>. Expect
+5–20 seconds per decision on a T4 — it writes a plan, then one JSON action. Push usually
+works; pick usually does not.</p>
 
 <h2>The idea</h2>
 <p>Predicting metres from an image forces the model to memorise the camera. So the model

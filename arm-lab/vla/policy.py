@@ -70,8 +70,15 @@ class VlmPolicy:
             # the flag is Mistral's; every other family rejects the kwarg
             self.processor = AutoProcessor.from_pretrained(base or path)
         self.tokenizer = self.processor.tokenizer
-        model = AutoModelForImageTextToText.from_pretrained(
-            base or path, dtype=getattr(torch, dtype)).to(device)
+        # low_cpu_mem_usage matters on a small machine: the default loader materialises
+        # the whole model in host RAM first, which restarts a Colab kernel when only a few
+        # gigabytes are free. On CUDA the weights also go straight to the card.
+        options = {"dtype": getattr(torch, dtype), "low_cpu_mem_usage": True}
+        if str(device).startswith("cuda"):
+            options["device_map"] = device
+        model = AutoModelForImageTextToText.from_pretrained(base or path, **options)
+        if "device_map" not in options:
+            model = model.to(device)
         if self.adapter is not None:
             from peft import PeftModel
 
