@@ -41,14 +41,13 @@ def test_a_grasped_cube_is_lifted_and_reported_as_held(lab):
     """The second frame must look like the frame the model was trained on: arm up, cube in."""
     cube = np.asarray(lab.scene.state().cubes["green_cube"], dtype=float)
     lab.contact_mm, lab.closed_pct = 8.0, 85.0
-    lab._attach("green_cube", cube)
+    lab._decide_grasp("green_cube", cube)
     assert lab.held is not None and lab.held["name"] == "green_cube"
     assert lab.close_then, "a grasped cube must be lifted"
-    assert "lifting" in lab.message
 
     # the wording the training conversations used, taken from the carry score
     lab.carry = {"name": "green_cube", "kind": "pick", "ready": True,
-                 "contact_mm": 8.0, "closed_pct": 85.0}
+                 "contact_mm": 8.0, "closed_pct": 85.0, "point": cube.copy()}
     lab.target_world = cube.copy()
     lab._score_carry()
     assert lab.message == "holding the green cube above the bench, jaws closed"
@@ -66,19 +65,12 @@ def test_a_missed_grasp_holds_nothing(lab):
     """The grasp is decided by where the jaws stopped, not by having commanded a shut."""
     lab.reset_scene()
     cube = np.asarray(lab.scene.state().cubes["green_cube"], dtype=float)
-    lab.carry = {"name": "green_cube", "kind": "pick", "point": cube.copy(),
-                 "contact_mm": 30.0}
-    lab.measured_grip = lambda: 0.85
-
-    lab.contact_mm = 30.0                          # shut 30 mm away from the cube
-    lab.carry["contact_mm"] = 30.0
-    lab._decide_grasp()
+    lab.contact_mm, lab.closed_pct = 30.0, 85.0    # shut 30 mm away from the cube
+    lab._decide_grasp("green_cube", cube)
     assert lab.held is None
 
-    lab.contact_mm = 6.0                           # close, but nothing between the jaws
-    lab.carry["contact_mm"] = 6.0
-    lab.measured_grip = lambda: 1.0
-    lab._decide_grasp()
+    lab.contact_mm, lab.closed_pct = 6.0, 100.0    # close, nothing between the jaws
+    lab._decide_grasp("green_cube", cube)
     assert lab.held is None
 
 
@@ -86,7 +78,7 @@ def test_a_release_says_the_cube_is_on_the_bench(lab):
     lab.reset_scene()
     cube = np.asarray(lab.scene.state().cubes["green_cube"], dtype=float)
     lab.contact_mm, lab.closed_pct = 7.0, 84.0
-    lab._attach("green_cube", cube)
+    lab._decide_grasp("green_cube", cube)
     lab.place_name = lab.held["name"]
     lab.target_grip = 0.0
     lab.grip = 0.0
@@ -135,8 +127,12 @@ def test_a_click_becomes_an_argument_the_arm_executes(lab):
     assert lab.arg == {"action": "pick", "pixel": [int(round(pixel[0])), int(round(pixel[1]))]}
     assert lab.contact_mm is not None
     assert lab.contact_mm < 35.0               # a 30 mm cube: this is on it
-    assert "% closed" in lab.message
-    assert "holding" not in lab.message and "empty" not in lab.message
+    # a pick either holds the cube and says so, or reports why it did not; it must not
+    # leave the caller unable to tell which
+    assert "closed" in lab.message or "holding" in lab.message
+    if "holding" in lab.message:
+        assert float(lab.fixed_tip()[2]) > 0.05
+    assert "empty" not in lab.message
     # the aim is deliberately 10 mm toward the fixed jaw so the pads straddle the cube,
     # so the table's own point sits that much off its centre
     assert abs(float(lab.tip(1.0)[0] - cube[0])) < 0.06

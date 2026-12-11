@@ -304,7 +304,7 @@ class Lab:
         # on: an arm standing up with the cube in the jaws. `carry` only scores that.
         self.held: dict | None = None              # the cube riding the jaws
         self.place_name: str | None = None         # the cube a place is delivering
-        self.grasp_pending = False                 # shut, waiting to see if it holds
+
         self.close_at: float | None = None         # start shutting when the jaws get this low
         self.carried = False
         self.grasp: str | None = None              # explicit held/empty result for the model
@@ -361,7 +361,6 @@ class Lab:
         self.carry = None
         self.held = None
         self.place_name = None
-        self.grasp_pending = False
         self.arg: dict | None = None
         self.push_from: tuple[float, float] | None = None
         self.target_world: np.ndarray | None = None
@@ -581,7 +580,6 @@ class Lab:
         self.pick_pending = False
         self.held = None
         self.place_name = None
-        self.grasp_pending = False
         self.pending_grip = None
         self.carry = None
         self.carried = False
@@ -842,7 +840,9 @@ class Lab:
         touch_pending = (self.carry is not None
                          and self.carry.get("kind") == "touch"
                          and self.carry.get("samples", 0) == 0)
+        grasp_done = (self.carry is None or self.carry.get("judged", True))
         command_done = (not self.queue and not self.close_then and self.close_at is None
+                        and grasp_done
                         and abs(self.grip - self.target_grip) < 0.05
                         and not touch_pending
                         and (self.target_q is None
@@ -939,10 +939,25 @@ class Lab:
                 self.target_grip = 1.0
                 self._score_close()
 
-        # 2. the grasp: once the jaws have shut, decide, and lift what was grasped
-        if (self.grasp_pending and jaws_done and not self.queue and at_target):
-            self.grasp_pending = False
-            self._decide_grasp()
+        # 1b. judge the grasp once the measured jaw has stopped: pressing on a cube means
+        # the links never reach the target, so "settled" alone would wait forever
+        # `is False` and not `not ...`: the provisional carry written by `command` has
+        # no judged key at all, and must not be judged before the jaws have closed.
+        if (self.carry is not None and self.carry.get("kind") == "pick"
+                and self.carry.get("judged") is False and jaws_done and not self.queue
+                and self.carry.get("settle_steps", 0) == 0):
+            self.carry["judged"] = True
+            self.closed_pct = 100.0 * self.measured_grip()
+            self._decide_grasp(self.carry["name"], self.carry["point"])
+            near = ("" if self.contact_mm is None
+                    else f", {self.contact_mm:.0f} mm from the nearest cube")
+            if self.held is not None:
+                colour = self.held["name"].replace("_cube", "").replace("_", " ")
+                self.message = f"holding the {colour} cube above the bench, jaws closed"
+            else:
+                self.message = f"pick: jaws {self.closed_pct:.0f}% closed{near}"
+
+        # 2. the lift, once the jaws have shut and the grasp was judged good
         if (self.close_then and jaws_done and not self.queue and at_target):
             self.queue = list(self.close_then)
             self.close_then = []
@@ -1086,15 +1101,12 @@ class Lab:
         self.capture_path = str(path)
         return f"saved {path}"
 
-    def _decide_grasp(self) -> None:
-        """After the jaws have shut: measure the closure, then hold and lift if it held."""
-        if self.carry is None or self.carry.get("kind") != "pick":
-            return
-        self.closed_pct = 100.0 * self.measured_grip()
+    def _decide_grasp(self, name: str, cube: np.ndarray) -> None:
+        """Hold and lift a cube the jaws actually closed on; judge from the settled jaw."""
         if (self.contact_mm is None or self.contact_mm > PICK_CONTACT_MM
-                or self.closed_pct >= HOLD_CLOSURE):
+                or (self.closed_pct or 100.0) >= HOLD_CLOSURE):
             return
-        self._attach(self.carry["name"], self.carry["point"])
+        self._attach(name, cube)
 
     def _attach(self, name: str, cube: np.ndarray) -> None:
         """Lift a cube the jaws actually closed on, and keep it in the jaws.
@@ -1122,8 +1134,6 @@ class Lab:
             self.held = None                       # cannot lift it: do not claim a hold
             return
         self.close_then = [q]
-        self.message = (f"pick: jaws {self.closed_pct:.0f}% closed, "
-                        f"{self.contact_mm:.0f} mm from the nearest cube — lifting")
 
     def _follow_held(self) -> None:
         """Move a held cube with the jaws, so the next frame shows it held."""
@@ -1147,10 +1157,9 @@ class Lab:
         self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
                       "contact_mm": self.contact_mm,
                       "point": np.asarray(cubes[name], dtype=float).copy(),
-                      "settle_steps": 8, "ready": True}
-        # The jaws have only just been told to shut: where they stop is known a moment
-        # later, and that, not this instant, decides whether anything was grasped.
-        self.grasp_pending = True
+                      "settle_steps": 8, "ready": True, "judged": False}
+        # The jaws have only just been told to shut, and the measured jaw lags the
+        # command, so where they stop is known a few steps later.
 
     def _score_carry(self) -> None:
         now = self.scene.state().cubes.get(self.carry["name"])
@@ -1202,6 +1211,8 @@ class Lab:
                                    else 1e3 * float(np.linalg.norm(where - now)))
             if self.carry.get("kind") == "pick":
                 self.carried = False
+                # measured now, after the jaw has settled: at command time it still reads
+                # open, which made every grasp look like nothing was between the pads
                 if self.held is not None:
                     # The wording the training conversations used after a success.
                     colour = self.held["name"].replace("_cube", "").replace("_", " ")
