@@ -140,13 +140,15 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--model", default="styal/pointing-halo-multiturn-1e-merged")
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--vivid", action="store_true",
+                        help="paint the cubes with the trained flat colours, not the wood ones")
     parser.add_argument("--search", action="store_true",
                         help="also try the four neighbours, as the bench controller does")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
     policy = VlmPolicy(args.model, device=args.device, max_new_tokens=FAST_TOKENS)
-    lab = Lab(args.seed, persist=True)
+    lab = Lab(args.seed, persist=True, vivid=args.vivid)
     if not lab.load():
         raise SystemExit("no camera on disk")
     lab.set_mode("control")

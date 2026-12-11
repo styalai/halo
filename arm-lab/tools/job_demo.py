@@ -21,8 +21,8 @@ cp -r /workspace/arm-lab/mj /workspace/arm-lab/robot /workspace/arm-lab/vla /wor
 cp /workspace/arm-lab/data/camera.json /tmp/arm-lab/data/camera.json
 cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
-python tools/make_demo.py --task "push the red cube left" --seed 2 --out /out/push-red.mp4 || true
-python tools/make_demo.py --task "push the green cube left" --seed 3 --out /out/push-green.mp4 || true
+python tools/make_demo.py --vivid --task "push the red cube left" --seed 2 --out /out/push-red.mp4 || true
+python tools/make_demo.py --vivid --task "push the green cube near" --seed 3 --out /out/push-green.mp4 || true
 echo "--- reproduce command, small slice ---"
 python /workspace/competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
     --model styal/pointing-halo-multiturn-1e-merged --limit 6 --out /out/eval-smoke.json

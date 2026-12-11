@@ -273,7 +273,7 @@ class Lab:
         self.bare = False
 
     def __init__(self, seed: int = 0, persist: bool = False,
-                 varied: bool = False) -> None:
+                 varied: bool = False, vivid: bool = False) -> None:
         # `persist` keeps the camera on disk between sessions; tests leave it off so a
         # saved calibration cannot change what a test is measuring. `varied` draws slabs,
         # prisms and cylinders instead of the four cubes, which is what the model trained on.
@@ -281,6 +281,20 @@ class Lab:
         self.varied = bool(varied)
         self.arm = arm_state()
         self.scene = Scene(seed, varied=self.varied)
+        if vivid:
+            # The four cubes carry wood materials, which render dark brown and olive. The
+            # training scenes used flat colours, so a demo drawn with the wood look shows
+            # a "red" cube that is nearly black. This paints the trained colours instead.
+            from mj import props as _props
+
+            model = self.scene.model
+            for colour in ("red", "green", "blue", "yellow"):
+                body = self.scene._body(f"{colour}_cube")
+                if body < 0:
+                    continue
+                geom = int(model.body_geomadr[body])
+                model.geom_matid[geom] = -1
+                model.geom_rgba[geom] = _props.COLOURS[colour]
         self.scene.reset(seed)          # place the props before anything is hidden
         self.poses = spread_poses(self.arm, scene=self.scene)
         self.frame = b""
@@ -854,7 +868,11 @@ class Lab:
         # grasp, so it concluded its jaws were empty and picked again.
         jaw_closed = (abs(self.grip - self.target_grip) < 0.05
                       and abs(self.measured_grip() - self.target_grip) < 0.08)
+        # A pick is not finished when the arm arrives: it is finished when the jaws have
+        # closed and the grasp has been judged. Without this the wait ended first, and the
+        # caller read "jaws 0% closed" before the close had even started.
         command_done = (not self.queue and not self.close_then and self.close_at is None
+                        and not self.pick_pending
                         and grasp_done
                         and jaw_closed
                         and not touch_pending
