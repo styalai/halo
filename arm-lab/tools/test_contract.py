@@ -239,7 +239,10 @@ def answers_for(context: tuple[dict, Image.Image, list[dict]], policy,
                                   think=args.think) for item in part]
         answers.extend(policy.batch(
             [([image], conversation) for conversation in conversations],
-            max_new_tokens=512 if args.think else 96))
+            # The model writes a think block before the JSON whether or not the prompt
+            # asks for one, so 96 tokens cut every answer off inside the JSON. A cap is
+            # not a length: generation stops at the end of the answer.
+            max_new_tokens=512))
     retry = [index for index, answer in enumerate(answers)
              if args.think and not parse_primitive(answer).usable]
     if retry:
