@@ -75,10 +75,12 @@ def pump(lab: Lab, frames: list, limit: float = 30.0) -> None:
         frames.append(frame_of(lab))
 
 
-SEARCH = ((0, 0), (18, 0), (-18, 0), (0, 18), (0, -18))
+SEARCH = ((0, 0),)          # one shot: the search cost five times the time and
+                            # cannot bridge a miss the model made 13-78 mm wide
 
 
-def run_primitive(lab: Lab, primitive: dict, frames: list) -> dict:
+def run_primitive(lab: Lab, primitive: dict, frames: list,
+                  search: bool = False) -> dict:
     """Execute a primitive, with the same local search the bench's controller uses.
 
     `act_best` retries a missed grasp at four neighbours: a 3B model cannot see a distance
@@ -87,7 +89,8 @@ def run_primitive(lab: Lab, primitive: dict, frames: list) -> dict:
     """
     pixel = primitive["object"]
     last = None
-    for du, dv in SEARCH:
+    offsets = ((0, 0), (18, 0), (-18, 0), (0, 18), (0, -18)) if search else SEARCH
+    for du, dv in offsets:
         u, v = int(round(pixel[0])) + du, int(round(pixel[1])) + dv
         if not (0 <= u < SIZE and 0 <= v < SIZE):
             continue
@@ -134,6 +137,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--model", default="styal/pointing-halo-multiturn-1e-merged")
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--search", action="store_true",
+                        help="also try the four neighbours, as the bench controller does")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -189,7 +194,7 @@ def main() -> None:
             transcript["stopped"] = "same action three times"
             break
         primitives.append(key)
-        outcome = run_primitive(lab, primitive, frames)
+        outcome = run_primitive(lab, primitive, frames, search=args.search)
         transcript["turns"][-1]["result"] = outcome["message"]
         transcript["turns"][-1]["search_offset"] = outcome.get("offset")
         print(f"   result: {outcome['message']}", flush=True)
