@@ -1553,7 +1553,13 @@ class Lab:
             # Plan the climb on the midpoint pose the arm can reach, then hand the final
             # pose to the fixed jaw tip. The final pose is exactly the fixed-tip solve.
             self.move_tip(self.tip(0.0, final_q), grip=0.0, aim=0.0)
-            self.queue[-1] = final_q
+            if self.queue:
+                self.queue[-1] = final_q
+            else:
+                # already at the target: there is no last leg to replace, and indexing
+                # an empty queue raised "list assignment index out of range" into the
+                # message the model then read
+                self.target_q = np.asarray(final_q, dtype=float)
             self.final_joints = final_q
             self.aim_mm = 1e3 * best_res
             self.aim_used = 0.0

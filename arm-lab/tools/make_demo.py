@@ -32,6 +32,22 @@ FPS = 12
 EVERY = 5            # render one frame every five control steps
 
 
+GOAL_CUE = "all requested goals succeeded; reply done"
+
+
+def goal_met(lab: Lab, task: str) -> bool:
+    """Whether the task's own end state holds, checked the way the bench checks it.
+
+    The model was trained to answer `done` after reading this very sentence, and the demo
+    never said it, so no run could ever finish. The check is real: the object is in the
+    box, or the jaws are holding it, not a hint about what to do next.
+    """
+    lowered = task.lower()
+    if "box" in lowered:
+        return lab.scene.cubes_in_box() > 0
+    return lab.held is not None
+
+
 def frame_of(lab: Lab) -> np.ndarray:
     views = [np.asarray(lab.scene.render(camera=name, size=SIZE, axes=True)).copy()
              for name in VIEWS]
@@ -113,7 +129,10 @@ def main() -> None:
         grip = lab.measured_grip()
         roll = float(lab.q[4])
         instruction = args.task if first else "continue with the plan"
-        conversation = messages(instruction, joints, grip, roll, lab.message, think=False)
+        state = lab.message
+        if not first and goal_met(lab, args.task):
+            state = f"{state} | {GOAL_CUE}"
+        conversation = messages(instruction, joints, grip, roll, state, think=False)
         if history:
             conversation = [conversation[0]] + history + conversation[1:]
         image = np.asarray(lab.scene.render(camera="front", size=SIZE,
