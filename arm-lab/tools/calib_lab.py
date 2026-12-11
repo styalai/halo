@@ -87,6 +87,7 @@ MIN_CLICKS = 10     # the matrix needs more points than unknowns, with room to h
 MAX_HELD_ERROR = 8.0  # pixels: above this the camera does not predict unseen poses
 CONTACT_MM = 28.0     # the competition gate: a touch this close counts
 PICK_CONTACT_MM = 20.0  # a 30 mm cube: the tip within 20 mm is on it; empty bench reads 170 mm
+HOLD_GRIP = 0.73      # commanded closure for a 30 mm cube in a 41 mm opening
 HOLD_CLOSURE = 92.0   # a 30 mm cube stops the jaws well before this; above it they shut
 
 # Where the model points for a place, measured on held-out scenes: it aims 8 px above the
@@ -977,7 +978,10 @@ class Lab:
                 self.message = (f"pick: the arm stops {1000 * short:.0f} mm above that "
                                 f"spot — the jaws would shut in the air")
             else:
-                self.target_grip = 1.0
+                # Driving the jaws fully shut squeezes a 30 mm cube out of a 41 mm
+                # opening: measured after the jaw has finished, closure reads 96-100% and
+                # the cube is gone. Stop where a cube actually stops the pads.
+                self.target_grip = HOLD_GRIP
                 self._score_close()
 
         # 1b. judge the grasp once the measured jaw has stopped: pressing on a cube means

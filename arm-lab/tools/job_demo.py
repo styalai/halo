@@ -21,8 +21,24 @@ cp -r /workspace/arm-lab/mj /workspace/arm-lab/robot /workspace/arm-lab/vla /wor
 cp /workspace/arm-lab/data/camera.json /tmp/arm-lab/data/camera.json
 cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
-python tools/make_demo.py --vivid --task "push the red cube left" --seed 2 --out /out/push-red.mp4 || true
-python tools/make_demo.py --vivid --task "push the green cube near" --seed 3 --out /out/push-green.mp4 || true
+python tools/make_demo.py --vivid --task "pick the red cube" --seed 2 --out /out/pick-red.mp4 || true
+python tools/make_demo.py --vivid --task "pick the yellow cube" --seed 3 --out /out/pick-yellow.mp4 || true
+echo "--- closed-loop bench, four seeds ---"
+for port in 8092 8093 8094 8095 8096 8097 8098 8099; do
+  ARM_LAB_LOCK=/tmp/arm_lab_$port.pid python tools/calib_lab.py --port $port --seed 2 > /tmp/lab-$port.log 2>&1 &
+done
+ready=0
+for i in $(seq 1 300); do
+  ready=1
+  for port in 8092 8093 8094 8095 8096 8097 8098 8099; do
+    if ! curl -sS --max-time 1 http://127.0.0.1:$port/state >/dev/null 2>&1; then ready=0; fi
+  done
+  if [ "$ready" = "1" ]; then break; fi
+  sleep 1
+done
+python tools/test_contract.py --seeds 2,3,4,8 --batch 16 \
+  --labs http://127.0.0.1:8092,http://127.0.0.1:8093,http://127.0.0.1:8094,http://127.0.0.1:8095,http://127.0.0.1:8096,http://127.0.0.1:8097,http://127.0.0.1:8098,http://127.0.0.1:8099 \
+  --adapter styal/Armstral-3B --device cuda --out /out/bench-holds
 echo "--- reproduce command, small slice ---"
 python /workspace/competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
     --model styal/pointing-halo-multiturn-1e-merged --limit 6 --out /out/eval-smoke.json
