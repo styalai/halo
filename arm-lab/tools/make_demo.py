@@ -73,9 +73,10 @@ def write_video(frames: list, path: Path, fps: int = FPS) -> Path:
         small[0].save(gif, save_all=True, append_images=small[1:],
                       duration=int(1000 / fps), loop=0, optimize=True)
         return gif
-    writer = imageio_ffmpeg.write_frames(str(path), (frames[0].shape[1], frames[0].shape[0]),
-                                         fps=fps, codec="libx264", pix_fmt="yuv420p",
-                                         output_params=["-crf", "23"])
+    writer = imageio_ffmpeg.write_frames(
+        str(path), (frames[0].shape[1], frames[0].shape[0]),
+        pix_fmt_in="rgb24", pix_fmt_out="yuv420p", fps=fps, codec="libx264",
+        quality=6, output_params=["-movflags", "+faststart"])
     writer.send(None)
     for frame in frames:
         writer.send(np.ascontiguousarray(frame.astype(np.uint8)))
