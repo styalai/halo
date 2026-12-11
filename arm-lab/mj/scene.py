@@ -323,6 +323,27 @@ class Scene:
         """The arm's measured joint angles (five joints and the jaw), from qpos."""
         return self.data.qpos[self.joint_address].copy()
 
+    def set_body_position(self, name: str, position: np.ndarray) -> None:
+        """Put a prop at a world position, whether it is a mocap body or a free joint.
+
+        A held cube has to move with the jaws. The varied props are mocap, but the four
+        default cubes are free joints, so `mocap_pos` silently indexes -1 for them.
+        """
+        body = self._body(name)
+        position = np.asarray(position, dtype=np.float64)
+        mocap = int(self.model.body_mocapid[body])
+        if mocap >= 0:
+            self.data.mocap_pos[mocap] = position
+        else:
+            joint = int(self.model.body_jntadr[body])
+            if joint < 0:
+                raise ValueError(f"{name} has neither a mocap body nor a free joint")
+            qadr = int(self.model.jnt_qposadr[joint])
+            self.data.qpos[qadr:qadr + 3] = position
+            dof = int(self.model.jnt_dofadr[joint])
+            self.data.qvel[dof:dof + 6] = 0.0       # no drift once it is placed
+        mujoco.mj_forward(self.model, self.data)
+
     def state(self) -> MuJoCoState:
         joints = np.array([self.data.ctrl[index] for index in range(6)])
         cubes = {}

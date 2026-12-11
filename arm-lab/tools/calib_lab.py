@@ -79,6 +79,7 @@ PUSH_SIDE = 0.070      # go around the cube this far to the side, never over it
 PUSH_STAGE_Z = 0.045   # travel around and behind at this height, then descend
 PUSH_SPAN = 0.100      # longest push: farther goals are directions, not shoves off the bench
 JAW_SAFE_Z = 0.060     # open the jaws only once the fingertip is this far above the bench
+HOVER_Z = 0.075        # where a held cube is lifted to: the contract's own "go" height
 THINK_TOKENS = 512     # the first decision may reason; later decisions stay short
 FAST_TOKENS = 192
 HOLD_OUT = 4        # poses never used in the fit
@@ -95,6 +96,7 @@ HOLD_CLOSURE = 92.0   # a 30 mm cube stops the jaws well before this; above it t
 # executed, never to the answer the model wrote.
 PLACE_PIXEL_OFFSET = (0.0, 8.0)
 MAX_TRIES = 6         # a decision, a check, and five corrections
+MAX_DECISIONS = 16    # a plan the model cannot finish must not run forever
 
 
 def point_messages(task: str, previous=None) -> list[dict]:
@@ -298,6 +300,11 @@ class Lab:
         self.capture_path = ""
         self.pick_height = 0.0                     # what the pick aimed at, in z
         self.carry: dict | None = None             # the cube under the jaws, to see if it lifts
+        # What the model is told after a pick has to look like the frame it was trained
+        # on: an arm standing up with the cube in the jaws. `carry` only scores that.
+        self.held: dict | None = None              # the cube riding the jaws
+        self.place_name: str | None = None         # the cube a place is delivering
+        self.grasp_pending = False                 # shut, waiting to see if it holds
         self.close_at: float | None = None         # start shutting when the jaws get this low
         self.carried = False
         self.grasp: str | None = None              # explicit held/empty result for the model
@@ -352,6 +359,9 @@ class Lab:
         self.leg_grips = []
         self.final_joints = None
         self.carry = None
+        self.held = None
+        self.place_name = None
+        self.grasp_pending = False
         self.arg: dict | None = None
         self.push_from: tuple[float, float] | None = None
         self.target_world: np.ndarray | None = None
@@ -569,6 +579,9 @@ class Lab:
         self.close_then = []
         self.close_at = None
         self.pick_pending = False
+        self.held = None
+        self.place_name = None
+        self.grasp_pending = False
         self.pending_grip = None
         self.carry = None
         self.carried = False
@@ -926,7 +939,10 @@ class Lab:
                 self.target_grip = 1.0
                 self._score_close()
 
-        # 2. the lift, once the jaws have shut
+        # 2. the grasp: once the jaws have shut, decide, and lift what was grasped
+        if (self.grasp_pending and jaws_done and not self.queue and at_target):
+            self.grasp_pending = False
+            self._decide_grasp()
         if (self.close_then and jaws_done and not self.queue and at_target):
             self.queue = list(self.close_then)
             self.close_then = []
@@ -938,6 +954,13 @@ class Lab:
         if (self.release and not self.queue and at_target and jaws_done):
             self.target_grip = 0.0
             self.release = False
+        if (self.held is not None and self.place_name is not None
+                and self.target_grip <= 0.0 and abs(self.grip) < 0.05):
+            # Released: say what the training conversations said, not a lab phrase.
+            colour = self.held["name"].replace("_cube", "").replace("_", " ")
+            self.held = None
+            self.place_name = None
+            self.message = f"the {colour} cube is on the bench, jaws open"
 
         # 3. a queued leg is done: take the next, with the opening that leg travels at
         if self.queue and jaws_done and at_target:
@@ -964,6 +987,7 @@ class Lab:
             self._score_carry()
 
         self.scene.control(dt)
+        self._follow_held()
         mujoco.mj_forward(self.scene.model, self.scene.data)
         if self.carry is not None and self.carry.get("kind") == "touch":
             # Contact happened if the rendered fingertip reached the cube's original
@@ -1062,6 +1086,55 @@ class Lab:
         self.capture_path = str(path)
         return f"saved {path}"
 
+    def _decide_grasp(self) -> None:
+        """After the jaws have shut: measure the closure, then hold and lift if it held."""
+        if self.carry is None or self.carry.get("kind") != "pick":
+            return
+        self.closed_pct = 100.0 * self.measured_grip()
+        if (self.contact_mm is None or self.contact_mm > PICK_CONTACT_MM
+                or self.closed_pct >= HOLD_CLOSURE):
+            return
+        self._attach(self.carry["name"], self.carry["point"])
+
+    def _attach(self, name: str, cube: np.ndarray) -> None:
+        """Lift a cube the jaws actually closed on, and keep it in the jaws.
+
+        The model's second frame in training showed the arm standing up with the cube
+        held. Reporting "down on it, shut" with the arm still on the bench is what made
+        it pick again: from the picture, nothing had been picked.
+        """
+        here = self.fixed_tip()
+        self.held = {"name": name, "offset": np.asarray(cube, dtype=float) - here}
+        self.place_name = None
+        lift = np.asarray(cube, dtype=float).copy()
+        # This arm cannot hold 7.5 cm everywhere on the bench, so like every other move
+        # the height comes down until the solve actually meets it. solve_fixed returns a
+        # reach fraction, so the residual is measured from the solved pose.
+        q = None
+        for height in (HOVER_Z, 0.055, 0.035):
+            lift[2] = height
+            solved, _fraction = self.solve_fixed(lift, seed=self.q[:5])
+            solved = np.asarray(solved, dtype=float)
+            if float(np.linalg.norm(self.fixed_tip(solved) - lift)) <= 0.015:
+                q = solved
+                break
+        if q is None:
+            self.held = None                       # cannot lift it: do not claim a hold
+            return
+        self.close_then = [q]
+        self.message = (f"pick: jaws {self.closed_pct:.0f}% closed, "
+                        f"{self.contact_mm:.0f} mm from the nearest cube — lifting")
+
+    def _follow_held(self) -> None:
+        """Move a held cube with the jaws, so the next frame shows it held."""
+        if self.held is None:
+            return
+        try:
+            where = self.fixed_tip() + self.held["offset"]
+            self.scene.set_body_position(self.held["name"], where)
+        except (KeyError, ValueError, AttributeError, IndexError):
+            self.held = None                       # never keep a phantom grasp
+
     def _score_close(self) -> None:
         cubes = {name: np.asarray(point, dtype=float)
                  for name, point in self.scene.state().cubes.items()
@@ -1073,8 +1146,11 @@ class Lab:
         self.contact_mm = 1e3 * float(np.linalg.norm(here - cubes[name]))
         self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
                       "contact_mm": self.contact_mm,
-                      "closed_pct": 100.0 * self.measured_grip(),
+                      "point": np.asarray(cubes[name], dtype=float).copy(),
                       "settle_steps": 8, "ready": True}
+        # The jaws have only just been told to shut: where they stop is known a moment
+        # later, and that, not this instant, decides whether anything was grasped.
+        self.grasp_pending = True
 
     def _score_carry(self) -> None:
         now = self.scene.state().cubes.get(self.carry["name"])
@@ -1125,13 +1201,19 @@ class Lab:
                                    if self.carry.get("kind") == "touch"
                                    else 1e3 * float(np.linalg.norm(where - now)))
             if self.carry.get("kind") == "pick":
-                measured = self.measured_grip()
                 self.carried = False
-                self.closed_pct = 100.0 * measured
-                self.grasp = f"jaws {self.closed_pct:.0f}% closed"
-                near = ("" if self.contact_mm is None
-                        else f", {self.contact_mm:.0f} mm from the nearest cube")
-                self.message = f"pick: {self.grasp}{near}"
+                if self.held is not None:
+                    # The wording the training conversations used after a success.
+                    colour = self.held["name"].replace("_cube", "").replace("_", " ")
+                    self.grasp = "jaws closed on the cube"
+                    self.message = (f"holding the {colour} cube above the bench, "
+                                    f"jaws closed")
+                else:
+                    self.closed_pct = 100.0 * self.measured_grip()
+                    self.grasp = f"jaws {self.closed_pct:.0f}% closed"
+                    near = ("" if self.contact_mm is None
+                            else f", {self.contact_mm:.0f} mm from the nearest cube")
+                    self.message = f"pick: {self.grasp}{near}"
             else:
                 self.message = f"touch: {self.contact_mm:.0f} mm from the centre"
         self.carry = None
@@ -1500,6 +1582,7 @@ class Lab:
             self.message = "pick: down on it, shut"
             return
         if action == "place":
+            self.place_name = self.held["name"] if self.held is not None else None
             region = self.box_region()
             if region is not None and self.in_box(target):
                 target[2] = max(target[2], float(region[2]) + 0.015)   # above the rim
@@ -1801,6 +1884,8 @@ class Lab:
                 processor.size = {"longest_edge": SIZE}
             self.model_status = "model ready — waiting for control"
             first = True
+            turns = 0
+            self.last_primitives: list[str] = []
             while not stop.is_set():
                 if self.mode != "control" or self.projection is None:
                     self.model_status = "waiting for control and a solved camera"
@@ -1920,6 +2005,17 @@ class Lab:
                 if primitive.action == "done":
                     self.model_status = "plan complete"
                     break
+                repeated = (self.last_primitives[-2:]
+                            + [json.dumps(primitive.as_object(), sort_keys=True)]).count(
+                                json.dumps(primitive.as_object(), sort_keys=True))
+                if repeated >= 3:
+                    self.model_status = (f"stopped: the same {primitive.action} three "
+                                         f"times in a row — no progress")
+                    break
+                turns += 1
+                if turns > MAX_DECISIONS:
+                    self.model_status = f"stopped after {MAX_DECISIONS} decisions"
+                    break
                 self.model_status = f"execute {primitive.action}"
                 before = self.message
                 self.request({"primitive": primitive.as_object()})
@@ -1928,6 +2024,8 @@ class Lab:
                        and (not self.settled(0.02) or self.message == before)):
                     stop.wait(0.1)
                 self.model_status = f"result: {self.message}"
+                self.last_primitives.append(
+                    json.dumps(primitive.as_object(), sort_keys=True))
                 stop.wait(0.3)
             if ((mode != "point" or stop.is_set())
                     and self.model_status != "plan complete"):
