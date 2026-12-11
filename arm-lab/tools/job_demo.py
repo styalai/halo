@@ -13,7 +13,7 @@ import os
 from huggingface_hub import Volume, get_token, run_job
 
 SCRIPT = r'''set -e
-uv pip install --system mujoco==4.1.0 >/dev/null 2>&1
+uv pip install --system mujoco==4.1.0 imageio-ffmpeg >/dev/null 2>&1
 apt-get update -qq >/dev/null 2>&1 || true
 apt-get install -y -qq libosmesa6 >/dev/null 2>&1 || true
 mkdir -p /tmp/arm-lab/data /out

@@ -59,10 +59,20 @@ def pump(lab: Lab, frames: list, limit: float = 30.0) -> None:
         frames.append(frame_of(lab))
 
 
-def write_video(frames: list, path: Path, fps: int = FPS) -> None:
-    import imageio_ffmpeg
-
+def write_video(frames: list, path: Path, fps: int = FPS) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import imageio_ffmpeg
+    except ModuleNotFoundError:
+        # no mp4 encoder here: a GIF always works, and losing a finished run to a missing
+        # package is worse than a larger file
+        from PIL import Image
+        gif = path.with_suffix(".gif")
+        small = [Image.fromarray(f).resize((f.shape[1] // 2, f.shape[0] // 2))
+                 for f in frames]
+        small[0].save(gif, save_all=True, append_images=small[1:],
+                      duration=int(1000 / fps), loop=0, optimize=True)
+        return gif
     writer = imageio_ffmpeg.write_frames(str(path), (frames[0].shape[1], frames[0].shape[0]),
                                          fps=fps, codec="libx264", pix_fmt="yuv420p",
                                          output_params=["-crf", "23"])
@@ -70,6 +80,7 @@ def write_video(frames: list, path: Path, fps: int = FPS) -> None:
     for frame in frames:
         writer.send(np.ascontiguousarray(frame.astype(np.uint8)))
     writer.close()
+    return path
 
 
 def main() -> None:
@@ -138,11 +149,11 @@ def main() -> None:
         transcript["stopped"] = f"hit the {MAX_DECISIONS} decision limit"
     print("stopped:", transcript["stopped"], flush=True)
     out = Path(args.out)
-    write_video(frames, out)
+    written = write_video(frames, out)
     transcript["frames"] = len(frames)
     transcript["held_at_end"] = lab.held["name"] if lab.held else None
-    (out.with_suffix(".json")).write_text(json.dumps(transcript, indent=1) + "\n")
-    print(f"{len(frames)} frames -> {out}", flush=True)
+    written.with_suffix(".json").write_text(json.dumps(transcript, indent=1) + "\n")
+    print(f"{len(frames)} frames -> {written}", flush=True)
 
 
 if __name__ == "__main__":
