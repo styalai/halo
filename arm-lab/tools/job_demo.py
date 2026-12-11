@@ -21,16 +21,9 @@ cp -r /workspace/arm-lab/mj /workspace/arm-lab/robot /workspace/arm-lab/vla /wor
 cp /workspace/arm-lab/data/camera.json /tmp/arm-lab/data/camera.json
 cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
-for seed in 2 3 5 6 7 8; do
-  python tools/make_demo.py --task "pick the red cube and place it in the box" \
-      --seed $seed --out /out/pick-place-s$seed.mp4 || true
-done
-for seed in 2 3; do
-  python tools/make_demo.py --task "pick the red cube" \
-      --seed $seed --out /out/pick-only-s$seed.mp4 || true
-done
-python tools/make_demo.py --task "put the blue cube left of the green cube, then push the yellow cube near the box" \
-    --seed 3 --out /out/compound-s3.mp4 || true
+python tools/make_demo.py --task "pick the red cube" --seed 2 --out /out/pick-only-s2.mp4 || true
+python tools/make_demo.py --task "pick the red cube and place it in the box" --seed 2 --out /out/pick-place-s2.mp4 || true
+python tools/make_demo.py --task "pick the red cube and place it in the box" --seed 3 --out /out/pick-place-s3.mp4 || true
 ls -la /out
 python - <<'PY2'
 from huggingface_hub import HfApi

@@ -848,9 +848,15 @@ class Lab:
                          and self.carry.get("kind") == "touch"
                          and self.carry.get("samples", 0) == 0)
         grasp_done = (self.carry is None or self.carry.get("judged", True))
+        # The measured jaw, not just the commanded one: `grip` reaches its target the
+        # instant the command is issued, while the physical fingers are still closing.
+        # Waiting on the command alone told the model "jaws 0% closed" right after a good
+        # grasp, so it concluded its jaws were empty and picked again.
+        jaw_closed = (abs(self.grip - self.target_grip) < 0.05
+                      and abs(self.measured_grip() - self.target_grip) < 0.08)
         command_done = (not self.queue and not self.close_then and self.close_at is None
                         and grasp_done
-                        and abs(self.grip - self.target_grip) < 0.05
+                        and jaw_closed
                         and not touch_pending
                         and (self.target_q is None
                              or float(np.abs(self.target_q - self.q).max()) < tolerance))
@@ -932,8 +938,18 @@ class Lab:
         jaws_done = abs(self.grip - self.target_grip) < 0.05
 
         # 1. the pick: shut once the arm has arrived, or say how far short it stopped
-        if self.pick_pending and at_target and not self.queue:
+        # Pressing on a cube means the links never reach the commanded pose, so waiting
+        # for "at_target" left the jaws open for the whole command. After a short wait a
+        # pick that has stopped moving counts as arrived; the height gate below still
+        # decides whether closing would grasp anything.
+        if self.pick_pending and not self.queue and not at_target:
+            self.pick_wait = getattr(self, "pick_wait", 0) + 1
+        else:
+            self.pick_wait = 0
+        arrived = at_target or getattr(self, "pick_wait", 0) >= 40
+        if self.pick_pending and arrived and not self.queue:
             self.pick_pending = False
+            self.pick_wait = 0
             low = float(self.fixed_tip()[2])
             short = low - float(self.pick_height)
             if short > 0.015:
@@ -950,9 +966,10 @@ class Lab:
         # the links never reach the target, so "settled" alone would wait forever
         # `is False` and not `not ...`: the provisional carry written by `command` has
         # no judged key at all, and must not be judged before the jaws have closed.
+        jaw_settled = abs(self.measured_grip() - self.target_grip) < 0.06
         if (self.carry is not None and self.carry.get("kind") == "pick"
-                and self.carry.get("judged") is False and jaws_done and not self.queue
-                and self.carry.get("settle_steps", 0) == 0):
+                and self.carry.get("judged") is False and jaws_done and jaw_settled
+                and not self.queue and self.carry.get("settle_steps", 0) == 0):
             self.carry["judged"] = True
             self.closed_pct = 100.0 * self.measured_grip()
             self._decide_grasp(self.carry["name"], self.carry["point"])

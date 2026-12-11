@@ -75,6 +75,34 @@ def pump(lab: Lab, frames: list, limit: float = 30.0) -> None:
         frames.append(frame_of(lab))
 
 
+SEARCH = ((0, 0), (18, 0), (-18, 0), (0, 18), (0, -18))
+
+
+def run_primitive(lab: Lab, primitive: dict, frames: list) -> dict:
+    """Execute a primitive, with the same local search the bench's controller uses.
+
+    `act_best` retries a missed grasp at four neighbours: a 3B model cannot see a distance
+    change and steer, the geometry can. The demo used to run the raw pixel once, which made
+    it several times harsher than the bench it is being compared with.
+    """
+    pixel = primitive["object"]
+    last = None
+    for du, dv in SEARCH:
+        u, v = int(round(pixel[0])) + du, int(round(pixel[1])) + dv
+        if not (0 <= u < SIZE and 0 <= v < SIZE):
+            continue
+        moved = dict(primitive)
+        moved["object"] = [u, v]
+        lab.request({"primitive": moved})
+        pump(lab, frames)
+        last = dict(lab.message and {"message": lab.message} or {})
+        if primitive["action"] != "pick" or lab.held is not None:
+            return {"pixel": [u, v], "offset": [du, dv], "message": lab.message,
+                    "held": lab.held is not None}
+    return {"pixel": list(pixel), "offset": None,
+            "message": lab.message, "held": lab.held is not None}
+
+
 def write_video(frames: list, path: Path, fps: int = FPS) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -161,9 +189,10 @@ def main() -> None:
             transcript["stopped"] = "same action three times"
             break
         primitives.append(key)
-        lab.request({"primitive": primitive})
-        pump(lab, frames)
-        print(f"   result: {lab.message}", flush=True)
+        outcome = run_primitive(lab, primitive, frames)
+        transcript["turns"][-1]["result"] = outcome["message"]
+        transcript["turns"][-1]["search_offset"] = outcome.get("offset")
+        print(f"   result: {outcome['message']}", flush=True)
 
     if transcript["stopped"] is None:
         transcript["stopped"] = f"hit the {MAX_DECISIONS} decision limit"
