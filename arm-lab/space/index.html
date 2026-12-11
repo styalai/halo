@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SO-101 · one camera · no calibration</title>
+<title>Armstral · one camera · no calibration</title>
 <style>
   :root { --ink:#101418; --dim:#5b6672; --line:#e2e6ea; --bg:#fbfcfd; --accent:#0b5fff; }
   * { box-sizing:border-box; }
@@ -25,6 +25,9 @@
           border-radius:0 8px 8px 0; margin:16px 0; }
   .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
   @media (max-width:720px) { .grid { grid-template-columns:1fr; } }
+  .strip { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:14px 0 6px; }
+  .strip img { width:100%; border-radius:8px; border:1px solid var(--line); display:block; }
+  @media (max-width:720px) { .strip { grid-template-columns:repeat(2,1fr); } }
   video { width:100%; border-radius:10px; border:1px solid var(--line); background:#000; }
   .cap { font-size:13px; color:var(--dim); margin:6px 0 0; }
   a { color:var(--accent); text-decoration:none; }
@@ -36,22 +39,43 @@
 <body>
 <main>
 
-<h1>One camera, no calibration, a 3B model that points</h1>
-<p class="lead">A Ministral 3B vision-language model drives a 6-axis SO-101 arm by naming
-a pixel. Geometry turns the pixel into motion. Nothing in the model knows where the camera
-is.</p>
+<h1>Armstral</h1>
+<p class="lead">A Ministral 3B vision-language model — <strong>Ministral</strong> for the
+arm — drives a 6-axis SO-101 by naming a pixel. Geometry turns the pixel into motion.
+Nothing in the model knows where the camera is.</p>
 
 <h2>What it does</h2>
 <div class="grid">
   <div>
-    <video src="assets/pick-place.mp4" controls muted playsinline poster=""></video>
-    <p class="cap">Pick and place. Left: the single camera the model sees. Right: a top view of the same run.</p>
+    <video src="assets/push.mp4" controls muted playsinline loop></video>
+    <p class="cap"><strong>Push — completed.</strong> The model points behind the cube, the jaws
+    arrive, the object travels. Push succeeds 33 of 44 times on the closed-loop bench.</p>
   </div>
   <div>
-    <video src="assets/compound.mp4" controls muted playsinline poster=""></video>
-    <p class="cap">A compound task: move a cube beside another, then push a third near the box.</p>
+    <video src="assets/pick.mp4" controls muted playsinline loop></video>
+    <p class="cap"><strong>Pick — not completed.</strong> The model locates the cube and closes,
+    but the jaws stop at 94–100% with the cube 13–78 mm away: they close on air.
+    0 of 5 pick attempts reached the object. Pick is 7 of 16 on the bench.</p>
   </div>
 </div>
+<p class="cap">Left panel from the bench camera the model sees; the second view in each clip is
+the top camera. Both recorded from the simulator, frame by frame.</p>
+
+<h2>What it has to cope with</h2>
+<p>The training scenes are not four identical cubes. Objects vary in form, colour and size:
+a cube, a slab, a prism or a cylinder, in red, green, blue, yellow, orange or purple, small,
+medium or large — with the camera jittered per scene and the arm starting anywhere.</p>
+<div class="strip">
+  <img src="assets/scenes/scene-2.jpg" alt="bench with a red slab, a green slab and two prisms">
+  <img src="assets/scenes/scene-3.jpg" alt="bench with a blue slab and prisms">
+  <img src="assets/scenes/scene-4.jpg" alt="bench with prisms and cylinders">
+  <img src="assets/scenes/scene-5.jpg" alt="bench with a purple cube, a red slab and a cylinder">
+  <img src="assets/scenes/scene-6.jpg" alt="bench with a yellow cube and purple props">
+  <img src="assets/scenes/scene-7.jpg" alt="bench with yellow and red cylinders">
+</div>
+<p class="cap">Six of the training scenes, rendered from the same camera the model gets. The
+clips above drive the four standard cubes, which is the bench the closed-loop bench scores;
+driving the drawn props end to end is not finished.</p>
 
 <h2>The idea</h2>
 <p>Predicting metres from an image forces the model to memorise the camera. So the model
@@ -126,7 +150,7 @@ frame while the episode ran.</p>
 from LeRobot. Training framework: Halo 1.3.0.</p>
 
 <footer>
-  <p>Team lead: @styal · White Circle Halo Competition · ft-mistral track</p>
+  <p>Armstral · Team lead: @styal · White Circle Halo Competition · ft-mistral track</p>
 </footer>
 
 </main>

@@ -21,12 +21,11 @@ cp -r /workspace/arm-lab/mj /workspace/arm-lab/robot /workspace/arm-lab/vla /wor
 cp /workspace/arm-lab/data/camera.json /tmp/arm-lab/data/camera.json
 cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
-for seed in 2 3 4; do
-  python tools/make_demo.py --task "push the red cube left" --seed $seed --out /out/push-s$seed.mp4 || true
-done
-for seed in 2 3 4 5 6 7; do
-  python tools/make_demo.py --task "pick the red cube" --seed $seed --out /out/pick-s$seed.mp4 || true
-done
+python tools/make_demo.py --task "push the red cube left" --seed 2 --out /out/push-red.mp4 || true
+python tools/make_demo.py --task "push the green cube left" --seed 3 --out /out/push-green.mp4 || true
+echo "--- reproduce command, small slice ---"
+python /workspace/competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
+    --model styal/pointing-halo-multiturn-1e-merged --limit 6 --out /out/eval-smoke.json
 ls -la /out
 python - <<'PY2'
 from huggingface_hub import HfApi
