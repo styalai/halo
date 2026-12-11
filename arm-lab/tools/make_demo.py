@@ -1,0 +1,149 @@
+"""Record a run of the model driving the arm, as a video the writeup can show.
+
+Two views side by side: the bench camera the model actually sees, and a top view, so the
+3D layout is legible. Every frame is rendered while the episode runs, so the video is the
+simulation, not a re-enactment.
+
+    python tools/make_demo.py --task "pick the red cube" --out /out/pick.mp4
+
+Prints the transcript: the first-turn think block, then the JSON of each decision, and why
+the run stopped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+
+from tools.calib_lab import FAST_TOKENS, MAX_DECISIONS, Lab
+from vla.policy import VlmPolicy
+from vla.primitives import messages, parse_primitive
+
+SIZE = 640
+VIEWS = ("front", "top")
+FPS = 15
+EVERY = 3            # render one frame every three control steps
+
+
+def frame_of(lab: Lab) -> np.ndarray:
+    views = [np.asarray(lab.scene.render(camera=name, size=SIZE, axes=True)).copy()
+             for name in VIEWS]
+    return np.concatenate(views, axis=1)
+
+
+def pump(lab: Lab, frames: list, limit: float = 30.0) -> None:
+    """Run the command to completion, recording frames on the way."""
+    before = lab.message
+    started = time.perf_counter()
+    step = 0
+    while True:
+        lab.drain()
+        lab.step(0.02)
+        step += 1
+        if step % EVERY == 0:
+            frames.append(frame_of(lab))
+        if lab.settled(0.02) and not lab.queue and not lab.close_then and lab.message != before:
+            break
+        if time.perf_counter() - started > limit:
+            break
+    for _ in range(8):                     # let the result settle into the picture
+        lab.drain()
+        lab.step(0.02)
+        frames.append(frame_of(lab))
+
+
+def write_video(frames: list, path: Path, fps: int = FPS) -> None:
+    import imageio_ffmpeg
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = imageio_ffmpeg.write_frames(str(path), (frames[0].shape[1], frames[0].shape[0]),
+                                         fps=fps, codec="libx264", pix_fmt="yuv420p",
+                                         output_params=["-crf", "23"])
+    writer.send(None)
+    for frame in frames:
+        writer.send(np.ascontiguousarray(frame.astype(np.uint8)))
+    writer.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task", required=True)
+    parser.add_argument("--seed", type=int, default=2)
+    parser.add_argument("--model", default="styal/pointing-halo-multiturn-1e-merged")
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+
+    policy = VlmPolicy(args.model, device=args.device, max_new_tokens=FAST_TOKENS)
+    lab = Lab(args.seed, persist=True)
+    if not lab.load():
+        raise SystemExit("no camera on disk")
+    lab.set_mode("control")
+    lab.reset_scene()
+
+    frames = [frame_of(lab)]
+    history: list[dict] = []
+    transcript = {"task": args.task, "seed": args.seed, "turns": [], "stopped": None}
+    primitives: list[str] = []
+    first = True
+
+    for _ in range(MAX_DECISIONS):
+        while not lab.settled(0.02):
+            lab.step(0.02)
+        joints = np.asarray(lab.q[:5], dtype=float)
+        grip = lab.measured_grip()
+        roll = float(lab.q[4])
+        instruction = args.task if first else "continue with the plan"
+        conversation = messages(instruction, joints, grip, roll, lab.message, think=False)
+        if history:
+            conversation = [conversation[0]] + history + conversation[1:]
+        image = np.asarray(lab.scene.render(camera="front", size=SIZE,
+                                            axes=True)).copy()
+        answer = policy([image], conversation, max_new_tokens=FAST_TOKENS)
+        parsed = parse_primitive(answer)
+        if not parsed.usable:
+            transcript["turns"].append({"answer": answer, "error": parsed.error})
+            transcript["stopped"] = f"unusable answer: {parsed.error}"
+            break
+        primitive = parsed.primitive.as_object()
+        transcript["turns"].append({"answer": answer, "primitive": primitive,
+                                    "state": lab.message})
+        history += [
+            {"role": "user", "content": [{"type": "text",
+                                          "text": conversation[-1]["content"][-1]["text"]}]},
+            {"role": "assistant", "content": [{"type": "text", "text": answer}]},
+        ]
+        first = False
+        print(f"-> {primitive}   (was: {lab.message})", flush=True)
+        if primitive["action"] == "done":
+            transcript["stopped"] = "done"
+            break
+        key = json.dumps(primitive, sort_keys=True)
+        if primitives[-2:].count(key) == 2:
+            transcript["stopped"] = "same action three times"
+            break
+        primitives.append(key)
+        lab.request({"primitive": primitive})
+        pump(lab, frames)
+        print(f"   result: {lab.message}", flush=True)
+
+    if transcript["stopped"] is None:
+        transcript["stopped"] = f"hit the {MAX_DECISIONS} decision limit"
+    print("stopped:", transcript["stopped"], flush=True)
+    out = Path(args.out)
+    write_video(frames, out)
+    transcript["frames"] = len(frames)
+    transcript["held_at_end"] = lab.held["name"] if lab.held else None
+    (out.with_suffix(".json")).write_text(json.dumps(transcript, indent=1) + "\n")
+    print(f"{len(frames)} frames -> {out}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
