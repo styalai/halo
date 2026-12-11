@@ -24,13 +24,12 @@ ACTIONS = ("touch", "go", "pick", "place", "push", "jaw", "done")
 SIZE = 640
 
 
-def load_rows(repo: str, split: str, limit: int) -> list[dict]:
+def load_rows(repo: str, split: str) -> list[dict]:
     """Rows with their pictures inline, so a run needs no second download."""
     from huggingface_hub import hf_hub_download
 
     path = hf_hub_download(repo, f"halo/{split}.jsonl", repo_type="dataset")
-    rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
-    return rows[:limit]
+    return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
 
 
 def payload(part: dict):
@@ -91,13 +90,45 @@ def first_decision(row: dict) -> tuple[dict, dict]:
                                          if part.get("type") == "image"]}, label
 
 
+def score_slice(model, processor, items: list, device: str, torch) -> dict:
+    """Action match and pixel error over one slice of held-out rows."""
+    matches, errors, usable = 0, [], 0
+    for item, label in items:
+        text = processor.apply_chat_template(item["prompt"], add_generation_prompt=True,
+                                             tokenize=False)
+        inputs = processor(text=[text], images=[item["images"]],
+                           return_tensors="pt").to(device)
+        with torch.no_grad():
+            output = model.generate(**inputs, max_new_tokens=256, do_sample=False)
+        answer = processor.tokenizer.decode(output[0][inputs["input_ids"].shape[1]:],
+                                            skip_special_tokens=False)
+        got = parse_answer(answer)
+        if got is None:
+            continue
+        usable += 1
+        if got["action"] == label["action"]:
+            matches += 1
+        if "object" in got and "object" in label:
+            errors.append(float(((got["object"][0] - label["object"][0]) ** 2
+                                 + (got["object"][1] - label["object"][1]) ** 2) ** 0.5))
+    return {
+        "rows": len(items),
+        "usable_pct": round(100.0 * usable / max(1, len(items)), 1),
+        "action_match_pct": round(100.0 * matches / max(1, len(items)), 1),
+        "pixel_mean": round(statistics.mean(errors), 1) if errors else None,
+        "pixel_median": round(statistics.median(errors), 1) if errors else None,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="", help="a model or adapter to score")
     parser.add_argument("--base", default="", help="the base model, scored the same way")
     parser.add_argument("--data", default="styal/pointing-contract-multiturn")
     parser.add_argument("--split", default="validation")
-    parser.add_argument("--limit", type=int, default=60)
+    parser.add_argument("--limit", type=int, default=20, help="rows per slice")
+    parser.add_argument("--slices", type=int, default=3,
+                        help="independent slices, reported separately and averaged")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
@@ -107,11 +138,15 @@ def main() -> None:
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
-    rows = load_rows(args.data, args.split, args.limit)
+    rows = load_rows(args.data, args.split)
     print(f"{len(rows)} rows from {args.data} {args.split}", flush=True)
-    items = [first_decision(row) for row in rows]
-    items = [item for item in items if item[1] is not None]
-    print(f"{len(items)} with a usable label", flush=True)
+    slices = []
+    for index in range(max(1, args.slices)):
+        start = index * args.limit
+        part = [first_decision(row) for row in rows[start:start + args.limit]]
+        part = [item for item in part if item[1] is not None]
+        slices.append(part)
+        print(f"slice {index}: {len(part)} rows from row {start}", flush=True)
 
     results = {}
     for name in [value for value in (args.base, args.model) if value]:
@@ -119,43 +154,34 @@ def main() -> None:
         processor = AutoProcessor.from_pretrained(name, fix_mistral_regex=True)
         model = AutoModelForImageTextToText.from_pretrained(
             name, dtype=torch.bfloat16).to(args.device).eval()
-        matches, errors, usable = 0, [], 0
-        for index, (item, label) in enumerate(items):
-            text = processor.apply_chat_template(item["prompt"], add_generation_prompt=True,
-                                                 tokenize=False)
-            inputs = processor(text=[text], images=[item["images"]],
-                               return_tensors="pt").to(args.device)
-            with torch.no_grad():
-                output = model.generate(**inputs, max_new_tokens=256, do_sample=False)
-            answer = processor.tokenizer.decode(output[0][inputs["input_ids"].shape[1]:],
-                                                skip_special_tokens=False)
-            got = parse_answer(answer)
-            if got is not None:
-                usable += 1
-                if got["action"] == label["action"]:
-                    matches += 1
-                if "object" in got and "object" in label:
-                    errors.append(float(((got["object"][0] - label["object"][0]) ** 2
-                                         + (got["object"][1] - label["object"][1]) ** 2) ** 0.5))
-            if (index + 1) % 20 == 0:
-                print(f"  {index + 1}/{len(items)}", flush=True)
+        per_slice = []
+        for index, items in enumerate(slices):
+            result = score_slice(model, processor, items, args.device, torch)
+            per_slice.append(result)
+            print(f"  slice {index}: {json.dumps(result)}", flush=True)
+
+        def mean_of(key: str):
+            values = [item[key] for item in per_slice if item[key] is not None]
+            return round(statistics.mean(values), 1) if values else None
+
         results[name] = {
-            "rows": len(items),
-            "usable_pct": round(100.0 * usable / max(1, len(items)), 1),
-            "action_match_pct": round(100.0 * matches / max(1, len(items)), 1),
-            "pixel_mean": round(statistics.mean(errors), 1) if errors else None,
-            "pixel_median": round(statistics.median(errors), 1) if errors else None,
+            "slices": per_slice,
+            "rows": sum(item["rows"] for item in per_slice),
+            "usable_pct": mean_of("usable_pct"),
+            "action_match_pct": mean_of("action_match_pct"),
+            "pixel_mean": mean_of("pixel_mean"),
+            "pixel_median": mean_of("pixel_median"),
         }
         print(json.dumps(results[name], indent=1), flush=True)
         del model
-        torch.cuda.empty_cache() if args.device.startswith("cuda") else None
 
     if args.out:
         Path(args.out).write_text(json.dumps(results, indent=1) + "\n")
     print("\n=== summary ===")
     for name, value in results.items():
         print(f"{name}: action match {value['action_match_pct']}%, "
-              f"pixel mean {value['pixel_mean']}, usable {value['usable_pct']}%")
+              f"pixel mean {value['pixel_mean']}, usable {value['usable_pct']}%, "
+              f"{value['rows']} rows over {len(value['slices'])} slices")
 
 
 if __name__ == "__main__":
