@@ -43,6 +43,9 @@ def goal_met(lab: Lab, task: str) -> bool:
     box, or the jaws are holding it, not a hint about what to do next.
     """
     lowered = task.lower()
+    if "push" in lowered:
+        # a push is done when the object actually travelled: the controller measured it
+        return lab.push_moved is not None and lab.push_moved >= 10.0
     if "box" in lowered:
         return lab.scene.cubes_in_box() > 0
     return lab.held is not None

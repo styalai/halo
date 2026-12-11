@@ -21,6 +21,9 @@ cp -r /workspace/arm-lab/mj /workspace/arm-lab/robot /workspace/arm-lab/vla /wor
 cp /workspace/arm-lab/data/camera.json /tmp/arm-lab/data/camera.json
 cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
+for seed in 2 3 4; do
+  python tools/make_demo.py --task "push the red cube left" --seed $seed --out /out/push-s$seed.mp4 || true
+done
 for seed in 2 3 4 5 6 7; do
   python tools/make_demo.py --task "pick the red cube" --seed $seed --out /out/pick-s$seed.mp4 || true
 done
