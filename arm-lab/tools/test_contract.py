@@ -100,7 +100,7 @@ def ask(policy, image: Image.Image, task: str, state: dict, think: bool = True) 
     conversation = messages(task, np.asarray(state["joints"], dtype=float),
                             float(state.get("grip") or 0.0), float(state.get("roll") or 0.0),
                             str(state.get("message") or ""), think=think)
-    return policy([image], conversation, max_new_tokens=512 if think else 96)
+    return policy([image], conversation, max_new_tokens=512)
 
 
 def reachable_tasks(lab: LabClient, tasks: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -246,7 +246,7 @@ def answers_for(context: tuple[dict, Image.Image, list[dict]], policy,
         conversations = [messages(tasks[index]["task"], joints, grip, roll, last,
                                   think=False) for index in retry]
         texts = policy.batch([([image], conversation) for conversation in conversations],
-                             max_new_tokens=96)
+                             max_new_tokens=512)
         for index, text in zip(retry, texts):
             answers[index] = text
     return answers
@@ -310,7 +310,7 @@ def main() -> None:
     labs = [LabClient(url) for url in urls]
     print(f"{len(labs)} lab(s), {len(seeds)} seed(s): " + ", ".join(urls), flush=True)
 
-    policy = VlmPolicy(args.adapter, device=device, max_new_tokens=96)
+    policy = VlmPolicy(args.adapter, device=device, max_new_tokens=512)
     contexts = [(seed,) + prepare_context(labs[0], seed, args) for seed in seeds]
     PROGRESS["total"] = sum(len(context[3]) for context in contexts)
     answers = answers_for(contexts[0][1:], policy, args)

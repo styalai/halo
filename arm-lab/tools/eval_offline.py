@@ -120,6 +120,7 @@ def main() -> None:
     parser.add_argument("--split", default="validation")
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--batch", type=int, default=8)
+    parser.add_argument("--max-new-tokens", type=int, default=512)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--out", default="/tmp/contract-offline")
     args = parser.parse_args()
@@ -127,7 +128,8 @@ def main() -> None:
     rows = [json.loads(line) for line in
             (data / f"{args.split}.jsonl").read_text().splitlines()][:args.limit]
     print(f"{len(rows)} rows from {args.split}, model {args.model}", flush=True)
-    policy = VlmPolicy(args.model, device=args.device, max_new_tokens=192)
+    policy = VlmPolicy(args.model, device=args.device,
+                       max_new_tokens=args.max_new_tokens)
     result = score(policy, data, rows, args.batch)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
