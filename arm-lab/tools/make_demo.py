@@ -26,10 +26,10 @@ from tools.calib_lab import FAST_TOKENS, MAX_DECISIONS, Lab
 from vla.policy import VlmPolicy
 from vla.primitives import messages, parse_primitive
 
-SIZE = 640
+SIZE = 480
 VIEWS = ("front", "top")
-FPS = 15
-EVERY = 3            # render one frame every three control steps
+FPS = 12
+EVERY = 5            # render one frame every five control steps
 
 
 def frame_of(lab: Lab) -> np.ndarray:

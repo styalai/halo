@@ -21,7 +21,7 @@ cp -r /workspace/arm-lab/mj /workspace/arm-lab/robot /workspace/arm-lab/vla /wor
 cp /workspace/arm-lab/data/camera.json /tmp/arm-lab/data/camera.json
 cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
-for seed in 2 3 5 6 7; do
+for seed in 2 3 5; do
   python tools/make_demo.py --task "pick the red cube and place it in the box" \
       --seed $seed --out /out/pick-place-s$seed.mp4 || true
 done
@@ -44,7 +44,7 @@ def main() -> None:
     job = run_job(
         image="public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
         command=["bash", "-c", SCRIPT],
-        flavor="rtx-pro-6000",
+        flavor="a10g-large",
         timeout="2h",
         name="halo-demo-clips",
         env={"HF_HOME": "/tmp/hf", "MUJOCO_GL": "osmesa",
