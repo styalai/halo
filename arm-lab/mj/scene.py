@@ -345,11 +345,26 @@ class Scene:
         mujoco.mj_forward(self.model, self.data)
 
     def state(self) -> MuJoCoState:
+        """The graspable objects on the bench, whatever the scene is made of.
+
+        A varied scene draws slabs, prisms and cylinders instead of the four cubes, and
+        the controller only ever asks this dict what is on the table. Reporting the props
+        here is what lets one controller work for both.
+        """
         joints = np.array([self.data.ctrl[index] for index in range(6)])
         cubes = {}
-        for name in self.cube_bodies:
-            body = self._body(name)
-            cubes[name] = self.data.xpos[body].copy()
+        if self.varied:
+            for name in self.prop_names:
+                body = self._body(name)
+                if body < 0:
+                    continue
+                here = self.data.xpos[body].copy()
+                if here[2] > 0.0:            # parked props sit under the table
+                    cubes[name] = here
+        else:
+            for name in self.cube_bodies:
+                body = self._body(name)
+                cubes[name] = self.data.xpos[body].copy()
         return MuJoCoState(joints=joints, gripper=float(joints[5]), cubes=cubes)
 
     def camera_frame(self, name: str = "front") -> tuple[np.ndarray, np.ndarray, float]:

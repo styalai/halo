@@ -146,4 +146,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import os
     main()
+    # MuJoCo's OSMesa renderer frees its context in a destructor that runs at interpreter
+    # exit, after the context is already gone, and raises inside __del__. Exiting here
+    # skips that teardown; the video and transcript are already on disk.
+    os._exit(0)

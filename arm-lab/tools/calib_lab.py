@@ -97,6 +97,7 @@ HOLD_CLOSURE = 92.0   # a 30 mm cube stops the jaws well before this; above it t
 PLACE_PIXEL_OFFSET = (0.0, 8.0)
 MAX_TRIES = 6         # a decision, a check, and five corrections
 MAX_DECISIONS = 16    # a plan the model cannot finish must not run forever
+VARIED_PROPS = 4      # how many drawn props a varied scene puts on the bench
 
 
 def point_messages(task: str, previous=None) -> list[dict]:
@@ -271,12 +272,15 @@ class Lab:
         mujoco.mj_forward(self.scene.model, self.scene.data)
         self.bare = False
 
-    def __init__(self, seed: int = 0, persist: bool = False) -> None:
+    def __init__(self, seed: int = 0, persist: bool = False,
+                 varied: bool = False) -> None:
         # `persist` keeps the camera on disk between sessions; tests leave it off so a
-        # saved calibration cannot change what a test is measuring
+        # saved calibration cannot change what a test is measuring. `varied` draws slabs,
+        # prisms and cylinders instead of the four cubes, which is what the model trained on.
         self.persist = persist
+        self.varied = bool(varied)
         self.arm = arm_state()
-        self.scene = Scene(seed)
+        self.scene = Scene(seed, varied=self.varied)
         self.scene.reset(seed)          # place the props before anything is hidden
         self.poses = spread_poses(self.arm, scene=self.scene)
         self.frame = b""
@@ -573,6 +577,9 @@ class Lab:
     def reset_scene(self) -> None:
         """The fixed-seed scene and the ready pose, so consecutive tasks measure the same bench."""
         self.scene.reset(self.scene.seed)
+        if self.varied:
+            from tools.make_descriptions import place
+            place(self.scene, np.random.default_rng(self.scene.seed), VARIED_PROPS)
         self.queue.clear()
         self.leg_grips.clear()
         self.close_then = []
