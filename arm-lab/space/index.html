@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SO-101 · one camera · no calibration</title>
+<style>
+  :root { --ink:#101418; --dim:#5b6672; --line:#e2e6ea; --bg:#fbfcfd; --accent:#0b5fff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:56px 24px 96px; }
+  h1 { font-size:34px; line-height:1.15; letter-spacing:-.02em; margin:0 0 12px; }
+  h2 { font-size:19px; letter-spacing:-.01em; margin:48px 0 12px; }
+  p.lead { font-size:18px; color:var(--dim); margin:0 0 8px; }
+  p { margin:0 0 14px; }
+  code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13.5px; }
+  pre { background:#f2f5f8; border:1px solid var(--line); border-radius:10px;
+        padding:14px 16px; overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; margin:16px 0; font-size:15px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); }
+  th { font-weight:600; color:var(--dim); font-weight:500; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .note { border-left:3px solid #f0b429; padding:10px 14px; background:#fffaf0;
+          border-radius:0 8px 8px 0; margin:16px 0; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:720px) { .grid { grid-template-columns:1fr; } }
+  video { width:100%; border-radius:10px; border:1px solid var(--line); background:#000; }
+  .cap { font-size:13px; color:var(--dim); margin:6px 0 0; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  footer { margin-top:64px; padding-top:20px; border-top:1px solid var(--line);
+           font-size:14px; color:var(--dim); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>One camera, no calibration, a 3B model that points</h1>
+<p class="lead">A Ministral 3B vision-language model drives a 6-axis SO-101 arm by naming
+a pixel. Geometry turns the pixel into motion. Nothing in the model knows where the camera
+is.</p>
+
+<h2>What it does</h2>
+<div class="grid">
+  <div>
+    <video src="assets/pick-place.mp4" controls muted playsinline poster=""></video>
+    <p class="cap">Pick and place. Left: the single camera the model sees. Right: a top view of the same run.</p>
+  </div>
+  <div>
+    <video src="assets/compound.mp4" controls muted playsinline poster=""></video>
+    <p class="cap">A compound task: move a cube beside another, then push a third near the box.</p>
+  </div>
+</div>
+
+<h2>The idea</h2>
+<p>Predicting metres from an image forces the model to memorise the camera. So the model
+never predicts metres. Each turn it answers one JSON object naming an intent and a pixel in
+the image it was given:</p>
+<pre>{"action": "pick",  "object": [218, 415]}
+{"action": "place", "object": [356, 316]}
+{"action": "push",  "object": [92, 460], "toward": [171, 460]}
+{"action": "done"}</pre>
+<p>The controller owns the rest: it turns the pixel into a ray through a calibrated camera,
+finds the bench point, and solves the joints. On the first decision of a task the model
+also writes a short plan, which is visible in the page's clips and in every transcript.</p>
+
+<h2>Training</h2>
+<p>Two stages on the same model, both on Halo:</p>
+<p><strong>1. Multi-turn episodes.</strong> 2,000 conversations from 1,600 simulated scenes.
+Each starts with one think block, then answers JSON only, carries an explicit failure and
+retry, and ends with <code>done</code>. Train and validation use disjoint scene seeds.</p>
+<p><strong>2. Preference stage.</strong> Rejection-sampled pairs from measured runs — tried,
+kept when the episode's own reward was higher. It trained and moved preference accuracy
+above chance, but 19 pairs could not beat the noise of the closed-loop bench, so it is not
+the shipped model.</p>
+
+<h2>Results</h2>
+<table>
+  <tr><th></th><th class="num">base model</th><th class="num">this model</th></tr>
+  <tr><td>Action named correctly</td><td class="num">5.1%</td><td class="num">100%</td></tr>
+  <tr><td>Pixel error, mean</td><td class="num">206–225 px</td><td class="num">12.2 px</td></tr>
+  <tr><td>Multi-turn, whole sequence right</td><td class="num">77.5%</td><td class="num">98.3%</td></tr>
+  <tr><td>Multi-turn, pixel error</td><td class="num">31.6 px</td><td class="num">16.6 px</td></tr>
+  <tr><td>Oracle replay, episode completed</td><td class="num">91.7%</td><td class="num">95.8%</td></tr>
+  <tr><td>Closed-loop bench, 92 tasks</td><td class="num">30/45</td><td class="num">71/92 (77.2%)</td></tr>
+</table>
+<p class="cap">Base figures from the same evaluation commands on the untrained
+<code>Ministral-3-3B</code> release. Bench rows exclude four trials the arm cannot reach.</p>
+
+<h2>What this does not do</h2>
+<div class="note">
+  <p><strong>The grasp is the ceiling.</strong> On the four-seed bench the pick succeeds
+  7 of 16 times. A 30 mm cube against a 20 mm contact gate means about half the picks land
+  beside the cube. Multi-step tasks stall at that first grasp.</p>
+  <p><strong>The model does not see what it is holding.</strong> This was measured, not
+  assumed: two frames with the same arm pose and the same text, differing only in whether a
+  cube sits between the jaws, get the <em>same</em> answer in 100% of pairs — 50.0% blind
+  accuracy, i.e. chance. Whether the jaws hold something is reported by the controller's own
+  state, the way a real arm reports its grip. That is a legitimate design, but it is not
+  vision, and a slipped cube would fool it.</p>
+  <p><strong>Not a real robot.</strong> Everything here runs in MuJoCo. Transfer to hardware
+  is the point of the design — pixels, not metres — but it has not been done.</p>
+</div>
+
+<h2>Reproduce</h2>
+<pre># one command, on the public Halo image, no installs
+python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
+                           --model &lt;this model|private until published&gt;</pre>
+<p>It scores both models on a fixed held-out slice of the public dataset and prints action
+match and pixel error. The clips above come from the same controller, recorded frame by
+frame while the episode ran.</p>
+
+<h2>Files</h2>
+<ul>
+  <li>Model and adapter — linked once published</li>
+  <li>Dataset — the 2,000-episode multi-turn set with its images</li>
+  <li>Code — <code>arm-lab/</code> in the public fork of <code>whitecircle/halo</code></li>
+</ul>
+
+<h2>Platforms used</h2>
+<p><strong>Halo</strong> (White Circle) — training, evaluation, and this page's runs.
+<strong>Hugging Face</strong> — models, datasets, Jobs for GPU work, and this Space.
+<strong>MuJoCo</strong> — the simulator behind every frame.</p>
+<p>Built on <code>Ministral-3-3B-Reasoning-2512</code> (Mistral AI) and the SO-101 arm model
+from LeRobot. Training framework: Halo 1.3.0.</p>
+
+<footer>
+  <p>Team lead: @styal · White Circle Halo Competition · ft-mistral track</p>
+</footer>
+
+</main>
+</body>
+</html>

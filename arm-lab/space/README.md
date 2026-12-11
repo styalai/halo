@@ -1,22 +1,16 @@
 ---
-title: Pointing Halo Contract Lab
-emoji: 🤖
-colorFrom: indigo
-colorTo: gray
-sdk: gradio
-sdk_version: 5.0.0
-app_file: app.py
+title: SO-101 arm driven by a 3B VLM, one camera, no calibration
+emoji: 🦾
+colorFrom: gray
+colorTo: blue
+sdk: static
 pinned: false
-short_description: SO-101 contract lab with a 3B vision model
-models:
-  - styal/pointing-halo-contract-thinking-merged
+license: apache-2.0
+short_description: A 3B VLM points at pixels; geometry moves the arm.
+---
 ---
 
-# Pointing Halo Contract Lab
+# SO-101 arm driven by a 3B VLM
 
-The SO-101 lab: one 640 px camera frame, a task, and one action per turn. The model
-names a pixel and an action; the geometry turns the pixel into a grasp, a touch, a
-hover or a push. MuJoCo runs on the Space CPU, the 3B model on ZeroGPU.
-
-Aim point: the fixed, non-moving jaw tip. The model sees only the picture; there is no
-camera calibration in the weights and no depth sensor.
+One camera, no calibration: a Ministral 3B model names a pixel, geometry does the rest.
+See the page.

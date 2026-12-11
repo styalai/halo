@@ -1593,7 +1593,15 @@ class Lab:
             self.message = "pick: down on it, shut"
             return
         if action == "place":
-            self.place_name = self.held["name"] if self.held is not None else None
+            # A place with nothing in the jaws is not an action, it is a mistake. Running
+            # it anyway taught the model nothing: after a missed pick it answered `place`
+            # sixteen times and the arm dutifully toured the bench.
+            if self.held is None:
+                self.warn = True
+                self.message = ("place: nothing is held — the jaws are empty, pick an "
+                                "object first")
+                return
+            self.place_name = self.held["name"]
             region = self.box_region()
             if region is not None and self.in_box(target):
                 target[2] = max(target[2], float(region[2]) + 0.015)   # above the rim

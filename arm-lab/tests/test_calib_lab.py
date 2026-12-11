@@ -89,6 +89,18 @@ def test_a_release_says_the_cube_is_on_the_bench(lab):
     assert lab.message == "the green cube is on the bench, jaws open"
 
 
+def test_a_place_with_empty_jaws_is_refused(lab):
+    """Placing nothing is a mistake, not an action: say so instead of touring the bench."""
+    _click_the_tip(lab, np.random.default_rng(0))
+    before = lab.q.copy()
+    lab.command("place", 320, 300)
+    assert lab.held is None
+    assert "nothing is held" in lab.message
+    assert lab.warn
+    assert np.array_equal(lab.q, before)
+    assert not lab.queue and lab.release is False
+
+
 def test_done_stops_without_moving_the_arm(lab):
     before = lab.q.copy()
     lab.request({"primitive": {"action": "done"}})
