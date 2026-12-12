@@ -21,9 +21,6 @@ cp -r /workspace/arm-lab/mj /workspace/arm-lab/robot /workspace/arm-lab/vla /wor
 cp /workspace/arm-lab/data/camera.json /tmp/arm-lab/data/camera.json
 cd /tmp/arm-lab
 export MUJOCO_GL=osmesa
-python tools/make_demo.py --vivid --task "pick the red cube" --seed 2 --out /out/pick-red.mp4 || true
-python tools/make_demo.py --vivid --task "pick the yellow cube" --seed 3 --out /out/pick-yellow.mp4 || true
-echo "--- closed-loop bench, four seeds ---"
 for port in 8092 8093 8094 8095 8096 8097 8098 8099; do
   ARM_LAB_LOCK=/tmp/arm_lab_$port.pid python tools/calib_lab.py --port $port --seed 2 > /tmp/lab-$port.log 2>&1 &
 done
@@ -59,7 +56,7 @@ def main() -> None:
     job = run_job(
         image="public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
         command=["bash", "-c", SCRIPT],
-        flavor="a10g-large",
+        flavor="rtx-pro-6000",
         timeout="2h",
         name="halo-demo-clips",
         env={"HF_HOME": "/tmp/hf", "MUJOCO_GL": "osmesa",
