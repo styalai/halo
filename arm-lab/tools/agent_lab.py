@@ -130,6 +130,12 @@ class LabClient:
         raw = urllib.request.urlopen(self.base + "/frame.png", timeout=30).read()
         return Image.open(io.BytesIO(raw)).convert("RGB")
 
+    def render_frame(self) -> Image.Image:
+        """Ask the lab to render now and return that frame, not the last one on disk."""
+        request = urllib.request.Request(self.base + "/render", data=b"{}", method="POST")
+        raw = urllib.request.urlopen(request, timeout=30).read()
+        return Image.open(io.BytesIO(raw)).convert("RGB")
+
     def reset_scene(self) -> None:
         """Restore the fixed-seed bench and ready pose between independent tasks."""
         self._post("/reset_scene", {})

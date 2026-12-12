@@ -298,6 +298,7 @@ class Lab:
         self.scene.reset(seed)          # place the props before anything is hidden
         self.poses = spread_poses(self.arm, scene=self.scene)
         self.frame = b""
+        self.render_event = None      # set by /render once the frame on disk is new
         self.lock = threading.Lock()
         self.pending: list[dict] = []
         self.bare = False
@@ -358,6 +359,7 @@ class Lab:
         self.target: tuple[int, int] | None = None
         self.contact_mm: float | None = None
         self.grip = 1.0            # shut: the two fingertips meet, on the tool axis
+        self.roll_target = 0.0     # wrist roll a jaw command set; a pick keeps it
         self.reach_note = ""
         self.aim_mm = 0.0
         self.aim_used = 0.0
@@ -496,17 +498,21 @@ class Lab:
             self.target_grip = float(grip)
 
     def solve_tip(self, point: np.ndarray, aim: float = 1.0, seed=None):
-        """Joint pose that puts the grasp point on `point`, or None if it cannot."""
+        """Joint pose that puts the grasp point on `point`, or None if it cannot.
+
+        The wrist keeps the roll a jaw command set, so asking for an orientation before
+        a pick is not undone by the pick's own solve.
+        """
         offset = grasp_offset(float(aim))
         seed = self.q[:5] if seed is None else seed
         solution, fraction = reach(self.arm, seed, np.asarray(point, dtype=float) - offset,
-                                   roll=0.0)
+                                   roll=self.roll_target)
         # one correction for how the offset rotates with the pose; three was 40 ms of
         # inverse kinematics per point for a millimetre of improvement
         _, rotation = tcp_pose(self.arm, solution.q[:5])
         solution, fraction = reach(self.arm, solution.q,
                                    np.asarray(point, dtype=float) - rotation @ offset,
-                                   roll=0.0)
+                                   roll=self.roll_target)
         return solution.q, fraction
 
     def solve_fixed(self, point: np.ndarray, seed=None):
@@ -1607,6 +1613,7 @@ class Lab:
         """Set the jaw opening and absolute wrist roll, without a pixel target."""
         target = self.q[:5].copy()
         target[4] = float(np.deg2rad(rotation))
+        self.roll_target = float(np.deg2rad(rotation))   # the pick's solve keeps it
         self.queue.clear()
         self.leg_grips.clear()
         self.target_q = np.asarray(target, dtype=float)
@@ -1931,7 +1938,14 @@ class Lab:
             actions, self.pending = self.pending, []
         for action in actions:
             try:
-                if "model_start" in action:
+                if action.get("render"):
+                    # On the thread that owns the renderer, and only after the scene
+                    # change that was queued before it, so the frame returned is the
+                    # reset scene and not a late picture of the previous one.
+                    self.render()
+                    if self.render_event is not None:
+                        self.render_event.set()
+                elif "model_start" in action:
                     body = action["model_start"]
                     self.start_model(body.get("task", self.model_task),
                                      body.get("model", self.model_path),
@@ -2297,6 +2311,14 @@ class Handler(BaseHTTPRequestHandler):
             LAB.request({"model_start": body})
         elif self.path.startswith("/model/stop"):
             LAB.request({"model_stop": True})
+        elif self.path.startswith("/render"):
+            # Render now, on the lab's own thread, and answer with that exact frame.
+            LAB.render_event = threading.Event()
+            LAB.request({"render": True})
+            LAB.render_event.wait(20.0)
+            LAB.render_event = None
+            self._send(LAB.frame or b"", "image/jpeg")
+            return
         elif self.path.startswith("/plan"):
             primitive = body.get("primitive", {})
             ok = LAB.command(primitive.get("action", "go"),

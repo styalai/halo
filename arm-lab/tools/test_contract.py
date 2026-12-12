@@ -154,11 +154,11 @@ def summarise(rows: list[dict]) -> dict:
 def prepare(lab: LabClient, seed: int | None = None) -> tuple[dict, Image.Image]:
     """Move the lab to `seed`, load the camera, control mode and the reset pose.
 
-    Returns the reset state and the frame from *before* the reset. The caller waits for
-    a frame that differs from it: the renderer runs on the lab's own thread, and on a
-    software renderer it can take longer than a fixed sleep, so `lab.frame()` right
-    after a reset can still show the previous scene. Two seeds then answer the same
-    picture, which is a bench bug, not a model result.
+    Returns the reset state and a frame the lab rendered *after* the reset. Polling the
+    last frame is not enough: the renderer runs on the lab's own thread, and on a
+    software renderer it can lag the scene by more than one picture, so two seeds were
+    answered from the same image. `/render` renders on that thread and returns that
+    exact frame.
     """
     if seed is not None:
         lab._post("/seed", {"seed": int(seed)})
@@ -169,32 +169,9 @@ def prepare(lab: LabClient, seed: int | None = None) -> tuple[dict, Image.Image]
     if state.get("mode") != "control":
         lab._post("/mode", {"mode": "control"})
         state = lab.state()
-    before = lab.frame()
     lab.reset_scene()
-    time.sleep(1.0)
-    return lab.state(), before
-
-
-def fresh_frame(lab: LabClient, before: Image.Image, timeout: float = 20.0) -> Image.Image:
-    """The reset scene as rendered, not the frame that was on screen before it."""
-    deadline = time.time() + timeout
-    last = None
-    stable = 0
-    while time.time() < deadline:
-        frame = lab.frame()
-        if frame.tobytes() == before.tobytes():
-            last, stable = None, 0
-            time.sleep(0.1)
-            continue
-        if last is not None and frame.tobytes() == last.tobytes():
-            stable += 1
-            if stable >= 2:
-                return frame
-        else:
-            stable = 0
-        last = frame
-        time.sleep(0.1)
-    return last or lab.frame()
+    time.sleep(0.2)
+    return lab.state(), lab.render_frame()
 
 
 def run_task(lab: LabClient, seed: int, index: int, total: int, item: dict,
@@ -242,7 +219,7 @@ def run_task(lab: LabClient, seed: int, index: int, total: int, item: dict,
 
 def prepare_context(lab: LabClient, seed: int, args) -> tuple[dict, Image.Image, list[dict]]:
     """The reset state, frame and task list for one scene seed, captured before any arm work."""
-    state, before = prepare(lab, seed)
+    state, frame = prepare(lab, seed)
     tasks = batch()
     if args.kind == "push":
         tasks = [item for item in tasks if item["action"] == "push"]
@@ -253,7 +230,7 @@ def prepare_context(lab: LabClient, seed: int, args) -> tuple[dict, Image.Image,
         tasks = [item for item in tasks if item["action"] == "pick"]
         print(f"seed {seed}: {len(tasks)} pick tasks", flush=True)
     tasks = tasks[: args.trials]
-    return state, fresh_frame(lab, before), tasks
+    return state, frame, tasks
 
 
 def answers_for(context: tuple[dict, Image.Image, list[dict]], policy,
