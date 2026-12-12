@@ -993,6 +993,9 @@ class Lab:
                 and self.carry.get("judged") is False and jaws_done and jaw_settled
                 and not self.queue and self.carry.get("settle_steps", 0) == 0):
             self.carry["judged"] = True
+            # Record both numbers here, where the jaw has stopped: a held pick used to
+            # report contact=None and closed=None, and a real grasp was scored a failure.
+            self.contact_mm = float(self.carry.get("contact_mm") or self.contact_mm or 0.0)
             self.closed_pct = 100.0 * self.measured_grip()
             self._decide_grasp(self.carry["name"], self.carry["point"])
             near = ("" if self.contact_mm is None
