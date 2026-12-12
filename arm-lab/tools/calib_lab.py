@@ -1725,6 +1725,10 @@ class Lab:
             "model_mode": self.model_mode,
             "model_intent": self.model_intent,
             "closed_pct": self.closed_pct,
+            # A pick is judged by whether the jaws took the cube, not by two numbers a
+            # caller has to reinterpret. The client reads this flag directly.
+            "held": self.held is not None,
+            "held_name": None if self.held is None else self.held["name"],
             "push_moved_mm": self.push_moved,
             "push_off_mm": self.push_off,
             "push_left_mm": self.push_left,
@@ -1929,12 +1933,16 @@ class Lab:
         the distance the fingertip stopped from the target, against the competition gate.
         """
         if action == "pick":
-            if self.closed_pct is None or self.contact_mm is None:
+            # Judged by the hold, not by the numbers: at HOLD_GRIP the jaws stop at the
+            # same 73% around a 30 mm cube as in empty air, so closure cannot tell them
+            # apart, and contact alone passed a close whose lift never solved.
+            if self.held is not None:
+                colour = self.held["name"].replace("_cube", "").replace("_", " ")
+                return True, f"holding the {colour} cube, jaws {self.closed_pct:.0f}% closed"
+            if self.contact_mm is None or self.closed_pct is None:
                 return False, "no pick result"
-            note = (f"jaws {self.closed_pct:.0f}% closed, "
-                    f"{self.contact_mm:.0f} mm from the nearest cube")
-            close_enough = self.contact_mm <= PICK_CONTACT_MM
-            return close_enough and self.closed_pct < HOLD_CLOSURE, note
+            return False, (f"jaws {self.closed_pct:.0f}% closed, "
+                           f"{self.contact_mm:.0f} mm from the nearest cube")
         if action == "touch":
             if self.contact_mm is None:
                 return False, "no touch result"

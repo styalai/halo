@@ -165,7 +165,11 @@ class LabClient:
                 contact = state.get("contact_mm")
                 push_moved = state.get("push_moved_mm")
                 push_off = state.get("push_off_mm")
-                if action == "pick" and not message.startswith("pick:"):
+                held = bool(state.get("held"))
+                # A held pick reports "holding the ... cube", not "pick: ...", and the
+                # numbers that prove the grasp were being thrown away on that branch:
+                # six real grasps in sixteen reached the bench as contact=None.
+                if action == "pick" and not (message.startswith("pick:") or held):
                     closed = contact = None
                 elif action == "touch" and not message.startswith("touch:"):
                     contact = None
@@ -176,6 +180,7 @@ class LabClient:
                         "contact_mm": contact,
                         "push_moved_mm": push_moved,
                         "push_off_mm": push_off,
+                        "held": held,
                         "grasp": state.get("grasp")}
             time.sleep(0.4)
         return {"message": self.state().get("message"), "timeout": True}
@@ -186,10 +191,12 @@ def passed(result: dict, action: str) -> bool:
     if result.get("error"):
         return False
     if action == "pick":
-        near = result.get("contact_mm")
-        closed = result.get("closed_pct")
-        return (near is not None and near <= 12.0
-                and (closed is None or closed < 90.0))
+        # A pick means the jaws took the cube and lifted it. Contact and closure stay in
+        # the row for the log, but they cannot decide it: at HOLD_GRIP the jaws reach the
+        # same 73% with a 30 mm cube between them as with nothing at all.
+        if "held" in result:
+            return bool(result["held"])
+        return str(result.get("message") or "").startswith("holding the")
     if action == "touch":
         near = result.get("contact_mm")
         return near is not None and near <= 28.0
