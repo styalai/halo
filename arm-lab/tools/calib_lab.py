@@ -841,6 +841,7 @@ class Lab:
         """Jump (used by `settle` and the first frame); `pose_to` is the smooth one."""
         self.q = np.asarray(joints, dtype=float).copy()
         self.grip = float(grip)
+        self.roll_target = float(self.q[4])   # the reset wrist is the roll a pick keeps
         self.pending_grip = None
         self.target_q = self.q.copy()
         self.target_grip = self.grip
