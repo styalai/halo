@@ -208,13 +208,6 @@ def passed(result: dict, action: str) -> bool:
 
 
 SEARCH_OFFSETS = ((18, 0), (-18, 0), (0, 18), (0, -18))
-# A pick is a knife-edge: the gripper closes on the cube only when the aim is within
-# about one pixel, so the coarse search stepped over every grasp. Two pixels, every
-# direction, is the range the closing midpoint can be moved without leaving the cube.
-PICK_OFFSETS = tuple((du, dv)
-                     for du in (-2, -1, 0, 1, 2)
-                     for dv in (-2, -1, 0, 1, 2)
-                     if (du, dv) != (0, 0))
 
 
 def _miss_penalty(result: dict, action: str) -> tuple[float, ...]:
@@ -233,14 +226,18 @@ def act_best(lab: LabClient, action: str, u: int, v: int, toward=None) -> dict:
 
     A 3B reasoner cannot steer pixels from a distance it cannot see changing. The
     geometry can, so the primitive absorbs the local search and reports what it found.
+
+    A pick is measured once, on the model's own pixel. Its gripper closes on the cube
+    only within about one pixel and the model misses by a dozen, so a search cannot
+    recover it; it only multiplied every row by twenty-five and turned a four-minute
+    bench into a half-hour one.
     """
     first = lab.act(action, u, v, toward)
-    if first.get("error") or passed(first, action) or action == "go":
+    if first.get("error") or passed(first, action) or action in ("go", "pick"):
         first["tried"] = [(0, 0)]
         return first
     best, best_offset, tried = first, (0, 0), [(0, 0)]
-    offsets = PICK_OFFSETS if action == "pick" else SEARCH_OFFSETS
-    for du, dv in offsets:
+    for du, dv in SEARCH_OFFSETS:
         moved = (int(u + du), int(v + dv))
         if not (0 <= moved[0] < 640 and 0 <= moved[1] < 640):
             continue
