@@ -1337,6 +1337,20 @@ class Lab:
                                    else 1e3 * float(np.linalg.norm(where - now)))
             if self.carry.get("kind") == "pick":
                 self.carried = False
+                # A cube that rose with the arm is held, and the rise is the measurement
+                # that says so. Without this nothing ever claims the hold, so `place`
+                # refuses after a pick that visibly worked. Forty millimetres, not ten:
+                # closing the pads on the cube's edge nudges it about nine.
+                rise = self.pick_rise_mm()
+                if (self.held is None and rise is not None and rise >= 40.0
+                        and self.pick_start is not None):
+                    self.held = {"name": self.pick_start["name"],
+                                 "z0": float(self.pick_start["z"]),
+                                 "verified": True,
+                                 "contact_mm": self.contact_mm,
+                                 "closed_pct": 100.0 * self.measured_grip()}
+                    self.held["offset"] = (np.asarray(now, dtype=float)
+                                           - self.fixed_tip())
                 # measured now, after the jaw has settled: at command time it still reads
                 # open, which made every grasp look like nothing was between the pads
                 if self.held is not None and not self.held.get("verified"):
@@ -1761,8 +1775,10 @@ class Lab:
                 target[2] = BENCH_Z + 0.004          # the cube's own height, free placement
             self.target_world = target.copy()
             # Travel with the jaws shut and open at the target: opening on the way drops
-            # the cube at the pick point, not where it was asked to go.
-            self.travel_to(target, grip=1.0, aim=0.0, travel_grip=1.0, from_grip=1.0)
+            # the cube at the pick point, not where it was asked to go. Aim the shut
+            # pinch point, because that is where the cube actually is: the open pinch
+            # point sits about 52 mm away and put the release below the bench.
+            self.travel_to(target, grip=1.0, aim=1.0, travel_grip=1.0, from_grip=1.0)
             self.release = True
             self.message = (f"place at {np.round(target, 3)} m, jaws opening")
             return
@@ -2446,8 +2462,15 @@ PAGE = """<!doctype html>
     <button class="act on" data-act="touch">touch it</button>
     <button class="act" data-act="go">go over it</button>
     <button class="act" data-act="pick">pick it</button>
-    <button class="act" data-act="push">push it</button>
+    <button class="act" data-act="place">place it</button>
+    <button class="act" data-act="push">push it (object, then destination)</button>
   </div>
+  <h1>jaw</h1>
+  <button id="jawopen">open jaws</button>
+  <button id="jawclose">close jaws</button>
+  <input id="jawroll" type="number" step="5" value="0" aria-label="wrist roll degrees">
+  <button id="jawset">set wrist roll</button>
+  <button id="done">done</button>
   <div id="argbox" class="k"></div>
   <div id="files" class="k"></div>
   </div>
@@ -2483,7 +2506,8 @@ function paint(next) {
   document.getElementById('controls').style.display = control ? '' : 'none';
   document.getElementById('how').textContent = control
     ? (status.push_from ? 'push: click where the object should go' :
-       'choose touch, go, pick or push, then click the picture; push takes two clicks')
+       'choose touch, go, pick, place or push, then click the picture; ' +
+       'push takes two clicks, place needs a cube already held')
     : (status.moving ? 'arm moving — wait for it to stop' :
        'click where the two fingertips meet; 12 fitting poses + 4 held-out checks');
   img.style.cursor = !control && status.moving ? 'wait' : 'crosshair';
@@ -2511,6 +2535,10 @@ function paint(next) {
   if (status.model_running) modelLog.scrollTop = modelLog.scrollHeight;
   const seed = document.getElementById('seed');
   if (document.activeElement !== seed) seed.value = status.scene_seed;
+  const jawroll = document.getElementById('jawroll');
+  if (document.activeElement !== jawroll) {
+    jawroll.value = Math.round(((status.roll || 0) * 180) / Math.PI);
+  }
   document.getElementById('scenestatus').textContent =
     'scene seed ' + status.scene_seed + ' · ' + Object.entries(status.cubes || {})
       .map(([name, pixel]) => name + ' [' + pixel[0] + ',' + pixel[1] + ']').join(' · ');
@@ -2602,6 +2630,16 @@ document.getElementById('modelstart').onclick = () => post('/model/start', {
   intent: document.getElementById('modelintent').value,
 });
 document.getElementById('modelstop').onclick = () => post('/model/stop');
+// Every primitive the model can answer, so each one can be tried by hand. The jaw
+// keeps the current roll when it only opens or shuts, and the roll button keeps the
+// current opening, so one press changes one thing.
+const currentRoll = () => Math.round(((status.roll || 0) * 180) / Math.PI);
+const jaw = (closed, rotation) => post('/primitive', {action: 'jaw', closed, rotation});
+document.getElementById('jawopen').onclick = () => jaw(false, currentRoll());
+document.getElementById('jawclose').onclick = () => jaw(true, currentRoll());
+document.getElementById('jawset').onclick = () => jaw((status.grip || 0) > 0.5,
+  Number(document.getElementById('jawroll').value) || 0);
+document.getElementById('done').onclick = () => post('/primitive', {action: 'done'});
 document.getElementById('undo').onclick = () => post('/undo');
 document.getElementById('capture').onclick = () => post('/capture');
 document.getElementById('usecamera').onclick = () => post('/loadcamera');
