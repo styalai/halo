@@ -112,26 +112,32 @@ also writes a short plan, which is visible in the page's clips and in every tran
 
 <h2>Training</h2>
 <p>Two stages on the same model, both on Halo:</p>
-<p><strong>1. Multi-turn episodes.</strong> 2,000 conversations from 1,600 simulated scenes.
+<p><strong>1. Contract and plan.</strong> The primitive grammar and the first-turn
+<code>[THINK]</code> block, on compound rows that carry up to three images.</p>
+<p><strong>2. Multi-turn episodes.</strong> 1,400 conversations from 1,001 simulated scenes.
 Each starts with one think block, then answers JSON only, carries an explicit failure and
-retry, and ends with <code>done</code>. Train and validation use disjoint scene seeds.</p>
-<p><strong>2. Preference stage.</strong> Rejection-sampled pairs from measured runs — tried,
-kept when the episode's own reward was higher. It trained and moved preference accuracy
-above chance, but 19 pairs could not beat the noise of the closed-loop bench, so it is not
-the shipped model.</p>
+retry, and ends with <code>done</code>. Train and validation use disjoint scene seeds
+(10000+ against 20000+). This is the submitted adapter: LoRA rank 8, one epoch, 350 steps.</p>
+<p><strong>Not shipped: a preference stage.</strong> Rejection-sampled pairs from measured
+runs — tried, kept when the episode's own reward was higher. It trained and moved preference
+accuracy above chance, but 19 pairs could not beat the noise of the closed-loop bench, so it
+is not the model on this page.</p>
 
 <h2>Results</h2>
 <table>
   <tr><th></th><th class="num">base model</th><th class="num">this model</th></tr>
-  <tr><td>Action named correctly</td><td class="num">5.1%</td><td class="num">100%</td></tr>
-  <tr><td>Pixel error, mean</td><td class="num">206–225 px</td><td class="num">12.2 px</td></tr>
-  <tr><td>Multi-turn, whole sequence right</td><td class="num">77.5%</td><td class="num">98.3%</td></tr>
-  <tr><td>Multi-turn, pixel error</td><td class="num">31.6 px</td><td class="num">16.6 px</td></tr>
-  <tr><td>Oracle replay, episode completed</td><td class="num">91.7%</td><td class="num">95.8%</td></tr>
-  <tr><td>Closed-loop bench, 92 tasks</td><td class="num">30/45</td><td class="num">71/92 (77.2%)</td></tr>
+  <tr><td>Action named correctly</td><td class="num">0.0%</td><td class="num">100%</td></tr>
+  <tr><td>Pixel error, mean</td><td class="num">126.4 px</td><td class="num">12.5 px</td></tr>
+  <tr><td>Pixel error, three slices</td><td class="num">32.6 / 180.8 / 165.9</td><td class="num">12.0 / 11.9 / 13.5</td></tr>
+  <tr><td>Usable answers</td><td class="num">100%</td><td class="num">100%</td></tr>
 </table>
-<p class="cap">Base figures from the same evaluation commands on the untrained
-<code>Ministral-3-3B</code> release. Bench rows exclude four trials the arm cannot reach.</p>
+<p class="cap">One command, one RTX 6000 PRO, three independent 20-row slices of the 120-row
+held-out split, 6 minutes with both models downloaded. The base model names no action the
+contract accepts, so its match is zero and the point it writes is arbitrary — that is why its
+pixel error moves between runs (134.5 px on an A10G) while the checkpoint's mean stays at
+12.5 px. Teacher-forced multi-turn, whole sequence right: <strong>98.3%</strong> against
+77.5% for the contract-thinking model it was trained from.</p>
+<p class="cap">Closed-loop bench, MuJoCo, 92 scored tasks: <!-- bench -->.</p>
 
 <h2>What this does not do</h2>
 <div class="note">
@@ -149,12 +155,12 @@ the shipped model.</p>
 </div>
 
 <h2>Reproduce</h2>
-<pre># one command, on the public Halo image, no installs
+<pre># one command, on the public Halo image, no installs, no token
 python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
-                           --model &lt;this model|private until published&gt;</pre>
-<p>It scores both models on a fixed held-out slice of the public dataset and prints action
-match and pixel error. The clips above come from the same controller, recorded frame by
-frame while the episode ran.</p>
+                           --model styal/Armstral-3B --limit 20 --slices 3</pre>
+<p>It scores both models on three held-out slices of the public dataset and prints action
+match and pixel error per slice. The clips above come from the same controller, recorded
+frame by frame while the episode ran.</p>
 
 <h2>Files</h2>
 <ul>

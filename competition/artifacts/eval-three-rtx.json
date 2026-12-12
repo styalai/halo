@@ -1,0 +1,62 @@
+{
+ "mistralai/Ministral-3-3B-Reasoning-2512": {
+  "slices": [
+   {
+    "rows": 20,
+    "usable_pct": 100.0,
+    "action_match_pct": 0.0,
+    "pixel_mean": 32.6,
+    "pixel_median": 32.6
+   },
+   {
+    "rows": 20,
+    "usable_pct": 100.0,
+    "action_match_pct": 0.0,
+    "pixel_mean": 180.8,
+    "pixel_median": 216.6
+   },
+   {
+    "rows": 20,
+    "usable_pct": 100.0,
+    "action_match_pct": 0.0,
+    "pixel_mean": 165.9,
+    "pixel_median": 162.1
+   }
+  ],
+  "rows": 60,
+  "usable_pct": 100.0,
+  "action_match_pct": 0.0,
+  "pixel_mean": 126.4,
+  "pixel_median": 137.1
+ },
+ "styal/Armstral-3B": {
+  "slices": [
+   {
+    "rows": 20,
+    "usable_pct": 100.0,
+    "action_match_pct": 100.0,
+    "pixel_mean": 12.0,
+    "pixel_median": 10.6
+   },
+   {
+    "rows": 20,
+    "usable_pct": 100.0,
+    "action_match_pct": 100.0,
+    "pixel_mean": 11.9,
+    "pixel_median": 11.3
+   },
+   {
+    "rows": 20,
+    "usable_pct": 100.0,
+    "action_match_pct": 100.0,
+    "pixel_mean": 13.5,
+    "pixel_median": 11.9
+   }
+  ],
+  "rows": 60,
+  "usable_pct": 100.0,
+  "action_match_pct": 100.0,
+  "pixel_mean": 12.5,
+  "pixel_median": 11.3
+ }
+}
