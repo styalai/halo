@@ -1165,7 +1165,9 @@ class Lab:
         it pick again: from the picture, nothing had been picked.
         """
         here = self.fixed_tip()
-        self.held = {"name": name, "offset": np.asarray(cube, dtype=float) - here}
+        self.held = {"name": name, "offset": np.asarray(cube, dtype=float) - here,
+                     "contact_mm": float(self.contact_mm or 0.0),
+                     "closed_pct": float(self.closed_pct or 100.0 * self.measured_grip())}
         self.place_name = None
         lift = np.asarray(cube, dtype=float).copy()
         # This arm cannot hold 7.5 cm everywhere on the bench, so like every other move
@@ -1263,6 +1265,10 @@ class Lab:
                 # measured now, after the jaw has settled: at command time it still reads
                 # open, which made every grasp look like nothing was between the pads
                 if self.held is not None:
+                    # A held pick used to reach the client with contact and closure unset,
+                    # so a real grasp was scored a failure. The numbers live on the hold.
+                    self.contact_mm = float(self.held.get("contact_mm", self.contact_mm or 0.0))
+                    self.closed_pct = float(self.held.get("closed_pct", 100.0 * self.measured_grip()))
                     # The wording the training conversations used after a success.
                     colour = self.held["name"].replace("_cube", "").replace("_", " ")
                     self.grasp = "jaws closed on the cube"
