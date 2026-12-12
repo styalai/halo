@@ -66,10 +66,10 @@ TRACE = Path(__file__).resolve().parents[1] / "data" / "lab-trace.jsonl"
 CAPTURES = Path(__file__).resolve().parents[1] / "data" / "captures"
 TRACE_EVERY = 3         # sample the tip every this many control steps
 TRACE_MAX = 400         # and stop after this many samples
-JOINT_SPEED = 1.7      # rad/s: the arm glides, it does not jump between poses
-APPROACH_SPEED = 0.65  # rad/s near the bench: touch the cube, do not swat it away
-CALIB_SPEED = 4.0      # rad/s between calibration poses, so waiting for one is short
-GRIP_SPEED = 1.4       # per second, in opening units
+JOINT_SPEED = 3.4      # rad/s: the arm glides, it does not jump between poses
+APPROACH_SPEED = 1.6   # rad/s near the bench: touch the cube, do not swat it away
+CALIB_SPEED = 5.0      # rad/s between calibration poses, so waiting for one is short
+GRIP_SPEED = 2.6       # per second, in opening units
 CLEARANCE = 0.115      # metres: the height the jaws travel at, above the box and cubes
 DIRECT = 0.025         # a move under this, in any axis, needs no lift
 PUSH_HEIGHT = 0.020    # the shut fingertip meets a 3 cm cube above its centre
@@ -1074,10 +1074,15 @@ class Lab:
         if (self.carry is not None and self.carry.get("kind") == "pick"
                 and self.carry.get("settle_steps", 0) > 0):
             self.carry["settle_steps"] -= 1
+        # A pick waits for the rendered arm, not only its target: the cube rises with the
+        # physics, and scoring when the command arrives read it still on the bench, so a
+        # real hold was never claimed. A touch presses, so it keeps the command check.
         if (self.carry is not None and self.carry.get("ready")
                 and self.carry.get("samples", 1) > 0
                 and self.carry.get("settle_steps", 0) == 0
-                and not self.queue and self.settled(0.02)):
+                and not self.queue
+                and self.settled(0.02,
+                                 measured=(self.carry.get("kind") == "pick"))):
             self._score_carry()
 
         self.scene.control(dt)
@@ -1682,22 +1687,48 @@ class Lab:
             # (96% closed) and the cube was only nudged. Touch and go keep the fixed tip,
             # which is the point their contact is judged on.
             aim = HOLD_GRIP if action == "pick" else None
-            final_q, best_res = None, float("inf")
-            for height in heights:
-                target[2] = height
+
+            def solve_at(probe: np.ndarray):
+                """The pose that meets `probe` and how far short of it the pose lands."""
                 if aim is None:
-                    solution, _ = self.solve_fixed(target, seed=self.q[:5])
-                    residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
+                    solution, _ = self.solve_fixed(probe, seed=self.q[:5])
+                    residual = float(np.linalg.norm(self.fixed_tip(solution) - probe))
                 else:
-                    # Solve from the ready pose, not from wherever the arm happens to
-                    # be: two seeds give two IK branches, and the grasp is sensitive to
-                    # the branch. The same aim then gives the same approach every time.
-                    solution = self.best_tip(target, aim, [ready_q(self.arm)])
-                    residual = float(np.linalg.norm(self.tip(aim, solution) - target))
-                if residual < best_res:
-                    final_q, best_res = np.asarray(solution, dtype=float), residual
-                if residual < 0.005:
-                    break
+                    # Solve from the ready pose, not from wherever the arm happens to be:
+                    # two seeds give two IK branches, and the grasp is sensitive to the
+                    # branch. The same aim gives the same approach every time.
+                    solution = self.best_tip(probe, aim, [ready_q(self.arm)])
+                    residual = float(np.linalg.norm(self.tip(aim, solution) - probe))
+                return np.asarray(solution, dtype=float), residual
+
+            def solve_column(dx: float, dy: float):
+                best = (float("inf"), None, None)
+                for height in heights:
+                    probe = np.array([target[0] + dx, target[1] + dy, height])
+                    solution, residual = solve_at(probe)
+                    if residual < best[0]:
+                        best = (residual, solution, probe)
+                    if residual < 0.005:
+                        break
+                return best
+
+            # The pixel's own point first. At a cube's exact centre the closing midpoint
+            # can come back nine millimetres short, past the gripper's tolerance, while a
+            # point one pixel away meets it to three; so a pick searches two millimetres
+            # around the point. Only when the aim is short: taking any tiny improvement
+            # moved a good aim two millimetres off and lost the grasp.
+            best_res, final_q, best_target = solve_column(0.0, 0.0)
+            if aim is not None and best_res > 0.008:
+                offsets = ((-0.002, 0.0), (0.002, 0.0), (0.0, -0.002), (0.0, 0.002),
+                           (-0.002, -0.002), (-0.002, 0.002), (0.002, -0.002),
+                           (0.002, 0.002))
+                for dx, dy in offsets:
+                    residual, solution, probe = solve_column(dx, dy)
+                    if residual < best_res:
+                        best_res, final_q, best_target = residual, solution, probe
+                    if best_res <= 0.008:
+                        break
+                target = np.asarray(best_target, dtype=float)
             if best_res > 0.015:
                 self.warn = True
                 self.message = (f"{action}: the grasp point is {1000 * best_res:.0f} mm "
