@@ -219,6 +219,9 @@ def prepare_context(lab: LabClient, seed: int, args) -> tuple[dict, Image.Image,
         tasks, dropped = reachable_tasks(lab, tasks)
         print(f"seed {seed}: {len(tasks)} push tasks reachable, "
               f"{len(dropped)} dropped", flush=True)
+    elif args.kind == "pick":
+        tasks = [item for item in tasks if item["action"] == "pick"]
+        print(f"seed {seed}: {len(tasks)} pick tasks", flush=True)
     tasks = tasks[: args.trials]
     return state, lab.frame(), tasks
 
@@ -285,8 +288,9 @@ def main() -> None:
     parser.add_argument("--seeds", default="2,3,4,8",
                         help="comma-separated scene seeds, one full batch each; 3, 4 and 8 "
                              "have every cube within 1 mm of the fixed-tip reach")
-    parser.add_argument("--kind", choices=("all", "push"), default="all",
-                        help="all: touch, pick and go; push: the four directions only")
+    parser.add_argument("--kind", choices=("all", "push", "pick"), default="all",
+                        help="all: touch, pick and go; push: the four directions only; "
+                             "pick: the pick tasks only")
     parser.add_argument("--lab", default="http://127.0.0.1:8092")
     parser.add_argument("--labs", default="",
                         help="comma-separated lab URLs; tasks run in parallel, one per lab. "

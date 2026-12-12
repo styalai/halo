@@ -208,6 +208,13 @@ def passed(result: dict, action: str) -> bool:
 
 
 SEARCH_OFFSETS = ((18, 0), (-18, 0), (0, 18), (0, -18))
+# A pick is a knife-edge: the gripper closes on the cube only when the aim is within
+# about one pixel, so the coarse search stepped over every grasp. Two pixels, every
+# direction, is the range the closing midpoint can be moved without leaving the cube.
+PICK_OFFSETS = tuple((du, dv)
+                     for du in (-2, -1, 0, 1, 2)
+                     for dv in (-2, -1, 0, 1, 2)
+                     if (du, dv) != (0, 0))
 
 
 def _miss_penalty(result: dict, action: str) -> tuple[float, ...]:
@@ -232,7 +239,8 @@ def act_best(lab: LabClient, action: str, u: int, v: int, toward=None) -> dict:
         first["tried"] = [(0, 0)]
         return first
     best, best_offset, tried = first, (0, 0), [(0, 0)]
-    for du, dv in SEARCH_OFFSETS:
+    offsets = PICK_OFFSETS if action == "pick" else SEARCH_OFFSETS
+    for du, dv in offsets:
         moved = (int(u + du), int(v + dv))
         if not (0 <= moved[0] < 640 and 0 <= moved[1] < 640):
             continue
