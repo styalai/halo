@@ -1158,16 +1158,17 @@ class Lab:
         self._attach(name, cube)
 
     def _attach(self, name: str, cube: np.ndarray) -> None:
-        """Lift a cube the jaws actually closed on, and keep it in the jaws.
+        """Lift at the cube, and claim nothing the physics has not done.
 
-        The model's second frame in training showed the arm standing up with the cube
-        held. Reporting "down on it, shut" with the arm still on the bench is what made
-        it pick again: from the picture, nothing had been picked.
+        Measured on this model: the pads close 133 mm apart at grip 0 and 4 mm at grip 1,
+        so HOLD_GRIP's 0.73 leaves a 43 mm gap around a 30 mm cube. Across a grid of grips
+        and aims the cube rises at most 6 mm while the jaws shut and settles back to the
+        bench: the jaws push it, they do not hold it. The old code pinned the cube to the
+        fingertips anyway, which made every miss render as a grasp and put a pick that
+        never happened into the bench and into the clips. So the arm still lifts, and the
+        hold is not claimed.
         """
-        here = self.fixed_tip()
-        self.held = {"name": name, "offset": np.asarray(cube, dtype=float) - here,
-                     "contact_mm": float(self.contact_mm or 0.0),
-                     "closed_pct": float(self.closed_pct or 100.0 * self.measured_grip())}
+        self.held = None
         self.place_name = None
         lift = np.asarray(cube, dtype=float).copy()
         # This arm cannot hold 7.5 cm everywhere on the bench, so like every other move
@@ -1187,9 +1188,31 @@ class Lab:
         self.close_then = [q]
 
     def _follow_held(self) -> None:
-        """Move a held cube with the jaws, so the next frame shows it held."""
+        """Carry a cube the jaws are holding — and only one the physics already lifted.
+
+        This used to pin the cube to the jaws as soon as the close looked close, so a
+        miss rendered exactly like a grasp: the cube rode the fingertips up while the pads
+        had never touched it. Measured on this model, the pads close 43 mm apart at
+        HOLD_GRIP, and across a grid of grips and aims the cube rose -0.1 mm: no grasp at
+        all. A cube that has not risen by itself is still on the bench, and is left there.
+        """
         if self.held is None:
             return
+        try:
+            now = float(np.asarray(self.scene.state().cubes[self.held["name"]], float)[2])
+        except (KeyError, ValueError, AttributeError, IndexError):
+            self.held = None                       # never keep a phantom grasp
+            return
+        if not self.held.get("verified"):
+            # Ten millimetres, not three: closing the pads on the cube's top edge nudges
+            # it up by about two, and a three-millimetre bar let that nudge pass for a
+            # lift, after which the pin carried the cube and the miss rendered as a grasp.
+            if now < float(self.held.get("z0", now)) + 0.010:
+                return                             # still on the bench: nothing to carry
+            self.held["verified"] = True
+            # the offset is measured where the jaws took it, not where they aimed
+            self.held["offset"] = (np.asarray(self.scene.state().cubes[self.held["name"]],
+                                              dtype=float) - self.fixed_tip())
         try:
             where = self.fixed_tip() + self.held["offset"]
             self.scene.set_body_position(self.held["name"], where)
@@ -1264,6 +1287,9 @@ class Lab:
                 self.carried = False
                 # measured now, after the jaw has settled: at command time it still reads
                 # open, which made every grasp look like nothing was between the pads
+                if self.held is not None and not self.held.get("verified"):
+                    # the jaws closed, but the cube never left the bench: say so
+                    self.held = None
                 if self.held is not None:
                     # A held pick used to reach the client with contact and closure unset,
                     # so a real grasp was scored a failure. The numbers live on the hold.
@@ -1279,7 +1305,8 @@ class Lab:
                     self.grasp = f"jaws {self.closed_pct:.0f}% closed"
                     near = ("" if self.contact_mm is None
                             else f", {self.contact_mm:.0f} mm from the nearest cube")
-                    self.message = f"pick: {self.grasp}{near}"
+                    self.message = (f"pick: {self.grasp}{near}, "
+                                    f"the cube stayed on the bench")
             else:
                 self.message = f"touch: {self.contact_mm:.0f} mm from the centre"
         self.carry = None

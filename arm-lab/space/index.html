@@ -53,22 +53,27 @@ Nothing in the model knows where the camera is.</p>
   <div>
     <video src="assets/push.mp4" controls muted playsinline loop></video>
     <p class="cap"><strong>Push, red — completed.</strong> 19 mm toward the target, 4 mm off
-    line. Push succeeds 33 of 44 times on the closed-loop bench.</p>
+    line, the cube moved by the pads. Push succeeds 34 of 44 times on the closed-loop
+    bench.</p>
   </div>
   <div>
     <video src="assets/push-green.mp4" controls muted playsinline loop></video>
     <p class="cap"><strong>Push, green — completed.</strong> 31 mm toward the target, 0 mm off
     line. Same model, same controller, a different colour and a different scene seed.</p>
   </div>
-  <div>
-    <video src="assets/pick.mp4" controls muted playsinline loop></video>
-    <p class="cap"><strong>Pick — not completed.</strong> The model locates the cube and closes,
-    but the jaws stop at 94–100% with the cube 13–78 mm away: they close on air. 0 of 5 pick
-    attempts reached the object; pick is 7 of 16 on the bench.</p>
-  </div>
 </div>
-<p class="cap">Each clip is the bench camera the model sees, beside the top camera, recorded
-from the simulator frame by frame. Failures are shown as failures.</p>
+<p class="cap">Each clip is the single front camera the model sees, recorded from the
+simulator frame by frame. There is no top camera, here or in the controller.</p>
+
+<div class="note">
+  <p><strong>Pick does not work, and the clips that said it did are withdrawn.</strong> The
+  pads close 133 mm apart at grip 0 and 4 mm at grip 1, so the commanded grip leaves a
+  43 mm gap around a 30 mm cube. Across a grid of grips and aims the cube rises at most
+  6 mm while the jaws shut, then settles back: the pads push it, they do not hold it.
+  Earlier recordings showed a cube riding the fingertips up because the controller pinned
+  it there — a miss rendered as a grasp. That code is gone and the pick is 0 of 16 on the
+  bench.</p>
+</div>
 
 <h2>What it has to cope with</h2>
 <p>The training scenes are not four identical cubes. Objects vary in form, colour and size:
@@ -96,7 +101,7 @@ loads it in float16 and drives the arm.</p>
 <a href="assets/Armstral_run.ipynb" download>one already run, with its output and frames</a>.
 In Colab: <em>File → Upload notebook</em>, then <em>Save a copy in Drive</em>. Expect
 5–20 seconds per decision on a T4 — it writes a plan, then one JSON action. Push usually
-works; pick usually does not.</p>
+works; pick does not.</p>
 
 <h2>The idea</h2>
 <p>Predicting metres from an image forces the model to memorise the camera. So the model
@@ -114,7 +119,8 @@ also writes a short plan, which is visible in the page's clips and in every tran
 <p>Two stages on the same model, both on Halo:</p>
 <p><strong>1. Contract and plan.</strong> The primitive grammar and the first-turn
 <code>[THINK]</code> block, on compound rows that carry up to three images.</p>
-<p><strong>2. Multi-turn episodes.</strong> 1,400 conversations from 1,001 simulated scenes.
+<p><strong>2. Multi-turn episodes.</strong> 1,400 conversations from simulated scenes with
+disjoint seeds.
 Each starts with one think block, then answers JSON only, carries an explicit failure and
 retry, and ends with <code>done</code>. Train and validation use disjoint scene seeds
 (10000+ against 20000+). This is the submitted adapter: LoRA rank 8, one epoch, 350 steps.</p>
@@ -137,13 +143,15 @@ contract accepts, so its match is zero and the point it writes is arbitrary — 
 pixel error moves between runs (134.5 px on an A10G) while the checkpoint's mean stays at
 12.5 px. Teacher-forced multi-turn, whole sequence right: <strong>98.3%</strong> against
 77.5% for the contract-thinking model it was trained from.</p>
-<p class="cap">Closed-loop bench, MuJoCo, 92 scored tasks: <!-- bench -->.</p>
+<p class="cap">Closed-loop bench, MuJoCo, 92 scored tasks: <strong>65 (70.7%)</strong> —
+touch 15/16, go 16/16, push 34/44, <strong>pick 0/16</strong>.</p>
 
 <h2>What this does not do</h2>
 <div class="note">
-  <p><strong>The grasp is the ceiling.</strong> On the four-seed bench the pick succeeds
-  7 of 16 times. A 30 mm cube against a 20 mm contact gate means about half the picks land
-  beside the cube. Multi-step tasks stall at that first grasp.</p>
+  <p><strong>The grasp is not solved.</strong> On the four-seed bench the pick succeeds
+  0 of 16 times. The pads close 133 mm apart at grip 0 and 4 mm at grip 1, so the commanded
+  grip leaves a 43 mm gap around a 30 mm cube: they push it and never hold it. Fixing the
+  grasp is the next piece of work, not something this page can show.</p>
   <p><strong>The model does not see what it is holding.</strong> This was measured, not
   assumed: two frames with the same arm pose and the same text, differing only in whether a
   cube sits between the jaws, get the <em>same</em> answer in 100% of pairs — 50.0% blind
