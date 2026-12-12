@@ -52,7 +52,6 @@ TOOL_FLOOR = 0.020  # and neither does the tool the fingers hang from
 LINK_FLOOR = 0.040  # nor the wrist and forearm, which fold into the bench near the base
 BENCH_Z = 0.015     # where a cube's centre sits: the height a click lands on
 HEIGHTS = {"go": 0.075, "touch": 0.015, "pick": 0.015, "place": 0.050}   # action -> where the grasp point goes
-GRASP_GRIP = 0.75       # jaws 41 mm apart: a 30 mm cube fits between them, not over them
 PAD_DROP = 0.000        # the table's midpoint is already at the pads' height; lowering
                         # the aim by the pads' 13 mm offset drove the fixed pad into the
                         # bench, which is what "blocking on the table" was
@@ -87,7 +86,7 @@ MIN_CLICKS = 10     # the matrix needs more points than unknowns, with room to h
 MAX_HELD_ERROR = 8.0  # pixels: above this the camera does not predict unseen poses
 CONTACT_MM = 28.0     # the competition gate: a touch this close counts
 PICK_CONTACT_MM = 20.0  # a 30 mm cube: the tip within 20 mm is on it; empty bench reads 170 mm
-HOLD_GRIP = 0.73      # commanded closure for a 30 mm cube in a 41 mm opening
+HOLD_GRIP = 0.815     # 28 mm gap: a 30 mm cube is pinched 1 mm on each side
 HOLD_CLOSURE = 92.0   # a 30 mm cube stops the jaws well before this; above it they shut
 
 # Where the model points for a place, measured on held-out scenes: it aims 8 px above the
@@ -601,6 +600,9 @@ class Lab:
         self.close_at = None
         self.pick_pending = False
         self.held = None
+        self.pick_start = None
+        self.jaw_last = None
+        self.jaw_still = 0
         self.place_name = None
         self.pending_grip = None
         self.carry = None
@@ -847,6 +849,15 @@ class Lab:
             self.scene.control(seconds)
         mujoco.mj_forward(self.scene.model, self.scene.data)
 
+    def pick_rise_mm(self) -> float | None:
+        """How far the last pick's cube has risen since the jaws started closing."""
+        if not getattr(self, "pick_start", None):
+            return None
+        point = self.scene.state().cubes.get(self.pick_start["name"])
+        if point is None:
+            return None
+        return round(1000.0 * (float(point[2]) - self.pick_start["z"]), 1)
+
     def measured_grip(self) -> float:
         """The jaw opening in the rendered physics, in the same 0..1 units as `grip`."""
         angle = float(self.scene.joints()[5])
@@ -868,7 +879,8 @@ class Lab:
         # Waiting on the command alone told the model "jaws 0% closed" right after a good
         # grasp, so it concluded its jaws were empty and picked again.
         jaw_closed = (abs(self.grip - self.target_grip) < 0.05
-                      and abs(self.measured_grip() - self.target_grip) < 0.08)
+                      and (abs(self.measured_grip() - self.target_grip) < 0.08
+                           or getattr(self, "jaw_still", 0) >= 10))
         # A pick is not finished when the arm arrives: it is finished when the jaws have
         # closed and the grasp has been judged. Without this the wait ended first, and the
         # caller read "jaws 0% closed" before the close had even started.
@@ -918,14 +930,24 @@ class Lab:
     def step(self, dt: float) -> None:
         """One control step: move towards the target at the arm's speed, then simulate.
 
-        The pick is a small state machine on top: descend with the jaws at 41 mm, shut
-        when the arm has arrived, and never depend on a caller's locals, because this runs
-        from the render loop.
+        The pick is a small state machine on top: descend with the jaws open, shut on
+        the cube when the arm has arrived, and never depend on a caller's locals, because
+        this runs from the render loop.
         """
         speed = CALIB_SPEED if self.mode == "calibrate" else JOINT_SPEED
         if self.mode == "control" and float(self.tip()[2]) < 0.045:
             speed = APPROACH_SPEED
         dt = float(min(max(dt, 0.0), 0.1))
+        # The jaw is done when it stops moving, not when it reaches its target: a close
+        # that presses on a cube stops short of the target and used to count as "not
+        # settled" forever, so the grasp was never judged and the arm never lifted.
+        measured_now = self.measured_grip()
+        previous = getattr(self, "jaw_last", None)
+        if previous is not None and abs(measured_now - previous) < 0.002:
+            self.jaw_still = getattr(self, "jaw_still", 0) + 1
+        else:
+            self.jaw_still = 0
+        self.jaw_last = measured_now
         moved = False
         jaws_ready = abs(self.grip - self.target_grip) < 0.05
         # on the last leg the jaws are set to their working opening: let them get there
@@ -969,7 +991,7 @@ class Lab:
         if self.pick_pending and arrived and not self.queue:
             self.pick_pending = False
             self.pick_wait = 0
-            low = float(self.fixed_tip()[2])
+            low = float(self.tip(HOLD_GRIP)[2])
             short = low - float(self.pick_height)
             if short > 0.015:
                 self.close_then = []
@@ -978,9 +1000,9 @@ class Lab:
                 self.message = (f"pick: the arm stops {1000 * short:.0f} mm above that "
                                 f"spot — the jaws would shut in the air")
             else:
-                # Driving the jaws fully shut squeezes a 30 mm cube out of a 41 mm
-                # opening: measured after the jaw has finished, closure reads 96-100% and
-                # the cube is gone. Stop where a cube actually stops the pads.
+                # Driving the jaws fully shut squeezes a 30 mm cube out: measured after
+                # the jaw has finished, closure reads 96-100% and the cube is gone. Stop
+                # where a cube actually stops the pads, with a millimetre of squeeze.
                 self.target_grip = HOLD_GRIP
                 self._score_close()
 
@@ -988,7 +1010,8 @@ class Lab:
         # the links never reach the target, so "settled" alone would wait forever
         # `is False` and not `not ...`: the provisional carry written by `command` has
         # no judged key at all, and must not be judged before the jaws have closed.
-        jaw_settled = abs(self.measured_grip() - self.target_grip) < 0.06
+        jaw_settled = (abs(self.measured_grip() - self.target_grip) < 0.06
+                       or getattr(self, "jaw_still", 0) >= 10)
         if (self.carry is not None and self.carry.get("kind") == "pick"
                 and self.carry.get("judged") is False and jaws_done and jaw_settled
                 and not self.queue and self.carry.get("settle_steps", 0) == 0):
@@ -1006,8 +1029,15 @@ class Lab:
             else:
                 self.message = f"pick: jaws {self.closed_pct:.0f}% closed{near}"
 
-        # 2. the lift, once the jaws have shut and the grasp was judged good
-        if (self.close_then and jaws_done and not self.queue and at_target):
+        # 2. the lift, once the jaws have shut. A close that presses on a cube never
+        # reaches its commanded pose, so waiting for `at_target` left the arm down for
+        # every pick that touched something: the jaws shut on the cube and never rose.
+        if self.close_then and not self.queue:
+            self.close_wait = getattr(self, "close_wait", 0) + 1
+        else:
+            self.close_wait = 0
+        if (self.close_then and jaws_done and not self.queue
+                and (at_target or self.close_wait >= 40)):
             self.queue = list(self.close_then)
             self.close_then = []
             self.target_q = self.queue.pop(0)
@@ -1151,50 +1181,68 @@ class Lab:
         return f"saved {path}"
 
     def _decide_grasp(self, name: str, cube: np.ndarray) -> None:
-        """Hold and lift a cube the jaws actually closed on; judge from the settled jaw."""
-        if (self.contact_mm is None or self.contact_mm > PICK_CONTACT_MM
-                or (self.closed_pct or 100.0) >= HOLD_CLOSURE):
-            return
+        """Close, then always lift: the rise is what tells whether the jaws took it.
+
+        The lift used to be skipped unless the close looked good, which meant a pick that
+        touched the cube did nothing visible and a pick that missed did nothing at all.
+        The arm now rises every time, and `pick_rise_mm` reports what the cube did.
+        """
         self._attach(name, cube)
 
     def _attach(self, name: str, cube: np.ndarray) -> None:
-        """Lift at the cube, and claim nothing the physics has not done.
+        """Rise after a close, from where the arm is, and claim nothing physics has not done.
+
+        The lift is a pull back and a climb. Solving the lift straight up from a far
+        corner of the bench put the target outside the arm's reach: the solve came back
+        52 mm short and the arm stayed on the bench, so a pick near the green cube never
+        rose. The distance to pull back is not fixed: the red cube lifts where it stands,
+        while the far corner needs 90 mm, so each distance is tried and the first that
+        solves both the pull and the climb is used.
 
         Measured on this model: the pads close 133 mm apart at grip 0 and 4 mm at grip 1,
-        so HOLD_GRIP's 0.73 leaves a 43 mm gap around a 30 mm cube. Across a grid of grips
-        and aims the cube rises at most 6 mm while the jaws shut and settles back to the
-        bench: the jaws push it, they do not hold it. The old code pinned the cube to the
-        fingertips anyway, which made every miss render as a grasp and put a pick that
-        never happened into the bench and into the clips. So the arm still lifts, and the
-        hold is not claimed.
+        so HOLD_GRIP's 0.815 leaves a 28 mm gap and pinches a 30 mm cube one millimetre on
+        each side. With the closing midpoint aimed at the cube, the physics lifts it; with
+        the old fixed-tip aim the pads shut beside it and the cube only rose 6 mm before
+        settling back. The old code pinned the cube to the fingertips either way, which
+        made every miss render as a grasp and put a pick that never happened into the bench
+        and into the clips. So the arm still lifts, and the hold is not claimed.
         """
         self.held = None
         self.place_name = None
-        lift = np.asarray(cube, dtype=float).copy()
-        # This arm cannot hold 7.5 cm everywhere on the bench, so like every other move
-        # the height comes down until the solve actually meets it. solve_fixed returns a
-        # reach fraction, so the residual is measured from the solved pose.
-        q = None
-        for height in (HOVER_Z, 0.055, 0.035):
-            lift[2] = height
-            solved, _fraction = self.solve_fixed(lift, seed=self.q[:5])
-            solved = np.asarray(solved, dtype=float)
-            if float(np.linalg.norm(self.fixed_tip(solved) - lift)) <= 0.015:
-                q = solved
-                break
-        if q is None:
-            self.held = None                       # cannot lift it: do not claim a hold
-            return
-        self.close_then = [q]
+        here = np.asarray(self.fixed_tip(), dtype=float)
+        x, y, z = float(here[0]), float(here[1]), float(here[2])
+        for pull in (0.0, 0.03, 0.06, 0.09, 0.12):
+            back = np.array([max(0.05, x - pull), y, max(z + 0.03, 0.05)])
+            q_back, _fraction = self.solve_fixed(back, seed=self.q[:5])
+            q_back = np.asarray(q_back, dtype=float)
+            error_back = float(np.linalg.norm(self.fixed_tip(joints=q_back) - back))
+            lift = np.array([back[0], back[1], HOVER_Z])
+            q_lift, _fraction = self.solve_fixed(lift, seed=q_back)
+            q_lift = np.asarray(q_lift, dtype=float)
+            error_lift = float(np.linalg.norm(self.fixed_tip(joints=q_lift) - lift))
+            if error_back <= 0.015 and error_lift <= 0.015:
+                self.close_then = [q_back, q_lift]
+                return
+        # Last resort: climb as far as the arm will go, so a pick always rises. The
+        # reported tip says how far it got.
+        best = None
+        for height in (HOVER_Z, 0.055, 0.045, 0.035):
+            target = np.array([x, y, height])
+            q, _fraction = self.solve_fixed(target, seed=self.q[:5])
+            error = float(np.linalg.norm(self.fixed_tip(joints=q) - target))
+            if best is None or error < best[1]:
+                best = (np.asarray(q, dtype=float), error)
+        if best is not None:
+            self.close_then = [best[0]]
 
     def _follow_held(self) -> None:
         """Carry a cube the jaws are holding — and only one the physics already lifted.
 
         This used to pin the cube to the jaws as soon as the close looked close, so a
         miss rendered exactly like a grasp: the cube rode the fingertips up while the pads
-        had never touched it. Measured on this model, the pads close 43 mm apart at
-        HOLD_GRIP, and across a grid of grips and aims the cube rose -0.1 mm: no grasp at
-        all. A cube that has not risen by itself is still on the bench, and is left there.
+        had never touched it. Measured on this model, a pick that aims the fixed jaw tip
+        instead of the closing midpoint closes beside the cube and the cube stays down. A
+        cube that has not risen by itself is still on the bench, and is left there.
         """
         if self.held is None:
             return
@@ -1225,9 +1273,13 @@ class Lab:
                  if name.endswith("_cube")}
         if not cubes:
             return
-        here = self.fixed_tip()
+        # Measure from the closing midpoint, which is where the pick was aimed. The
+        # fixed tip is about 15 mm away, so measuring there scored a centred pick as a
+        # 15 mm miss.
+        here = self.tip(HOLD_GRIP)
         name = min(cubes, key=lambda key: np.linalg.norm(here - cubes[key]))
         self.contact_mm = 1e3 * float(np.linalg.norm(here - cubes[name]))
+        self.pick_start = {"name": name, "z": float(cubes[name][2])}
         self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
                       "contact_mm": self.contact_mm,
                       "point": np.asarray(cubes[name], dtype=float).copy(),
@@ -1261,7 +1313,7 @@ class Lab:
             # straddled the cube with, not the shut point, which the gripper's geometry
             # moves two centimetres to the side as the jaws close
             if self.carry.get("kind") == "pick":
-                meant = GRASP_GRIP
+                meant = HOLD_GRIP
             else:
                 meant = float(self.aim_used)
             # score where the command was aimed, not where the joints happen to be when
@@ -1305,8 +1357,7 @@ class Lab:
                     self.grasp = f"jaws {self.closed_pct:.0f}% closed"
                     near = ("" if self.contact_mm is None
                             else f", {self.contact_mm:.0f} mm from the nearest cube")
-                    self.message = (f"pick: {self.grasp}{near}, "
-                                    f"the cube stayed on the bench")
+                    self.message = f"pick: {self.grasp}{near}"
             else:
                 self.message = f"touch: {self.contact_mm:.0f} mm from the centre"
         self.carry = None
@@ -1611,22 +1662,35 @@ class Lab:
         # final solve then missed by 34 mm
         heights = (HEIGHTS[action], 0.055, 0.032, BENCH_Z + 0.004)
         if action in ("touch", "pick", "go"):
+            # A pick aims the point between the pads *at the grip where they close*, not
+            # the fixed jaw tip. The closing midpoint sits about 15 mm from the fixed tip,
+            # so aiming the fixed tip at the cube put the pads beside it: they shut on air
+            # (96% closed) and the cube was only nudged. Touch and go keep the fixed tip,
+            # which is the point their contact is judged on.
+            aim = HOLD_GRIP if action == "pick" else None
             final_q, best_res = None, float("inf")
             for height in heights:
                 target[2] = height
-                solution, _ = self.solve_fixed(target, seed=self.q[:5])
-                residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
+                if aim is None:
+                    solution, _ = self.solve_fixed(target, seed=self.q[:5])
+                    residual = float(np.linalg.norm(self.fixed_tip(solution) - target))
+                else:
+                    # Solve from the ready pose, not from wherever the arm happens to
+                    # be: two seeds give two IK branches, and the grasp is sensitive to
+                    # the branch. The same aim then gives the same approach every time.
+                    solution = self.best_tip(target, aim, [ready_q(self.arm)])
+                    residual = float(np.linalg.norm(self.tip(aim, solution) - target))
                 if residual < best_res:
                     final_q, best_res = np.asarray(solution, dtype=float), residual
                 if residual < 0.005:
                     break
             if best_res > 0.015:
                 self.warn = True
-                self.message = (f"{action}: the fixed jaw tip is {1000 * best_res:.0f} mm "
+                self.message = (f"{action}: the grasp point is {1000 * best_res:.0f} mm "
                                 f"short of that point — out of reach, not moving")
                 return
             # Plan the climb on the midpoint pose the arm can reach, then hand the final
-            # pose to the fixed jaw tip. The final pose is exactly the fixed-tip solve.
+            # pose to the same point. The final pose is exactly the solve above.
             self.move_tip(self.tip(0.0, final_q), grip=0.0, aim=0.0)
             if self.queue:
                 self.queue[-1] = final_q
@@ -1672,7 +1736,7 @@ class Lab:
                      for name, point in self.scene.state().cubes.items()
                      if name.endswith("_cube")}
             if cubes:
-                here = self.fixed_tip(self.target_q)
+                here = self.tip(HOLD_GRIP, self.target_q)
                 name = min(cubes, key=lambda key: np.linalg.norm(here - cubes[key]))
                 self.carry = {"name": name, "z": float(cubes[name][2]), "kind": "pick",
                               "ready": True}
@@ -1761,6 +1825,11 @@ class Lab:
             "push_left_mm": self.push_left,
             "scene_seed": int(self.scene.seed),
             "cubes": self.cube_pixels(),
+            # The cube's own height, and how far it has risen since the last close. Only
+            # the physics can raise it: nothing is pinned to the jaws any more.
+            "cubes_world": {name: [round(float(x), 4) for x in point]
+                            for name, point in self.scene.state().cubes.items()},
+            "pick_rise_mm": self.pick_rise_mm(),
             "joints": [round(float(x), 4) for x in self.scene.joints()[:5]],
             "grip": round(self.measured_grip(), 3),
             "roll": round(float(self.scene.joints()[4]), 4),
