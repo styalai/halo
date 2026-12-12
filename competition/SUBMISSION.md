@@ -7,8 +7,9 @@
 - Category (optimization tracks): not an optimization track
 - Reference row (optimization tracks): none
 - Best-use tracks: none
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- branch -->
+- Team lead: @styalai
+- Branch of the public fork that holds the final code: armstral-3b
+- Training and eval data: styal/Armstral-3B-pointing-multiturn (public)
 
 ## What changed and why
 
@@ -56,17 +57,18 @@ per-slice table.
 
 ## What it builds on
 
-<!-- builds_on -->
+None beyond Halo and the base model `mistralai/Ministral-3-3B-Reasoning-2512`.
 
 ## Limits
 
 The eval measures where the model points and which primitive it names, not whether the arm
-finishes a task. The closed-loop bench in MuJoCo is the honest second number, and it is
-weaker: 65 of 92 scored tasks, with touch 15/16, go 16/16, push 34/44 and **pick 0/16**.
-The grasp is the ceiling and it is not solved: the pads close 133 mm apart at grip 0 and
-4 mm at grip 1, so the commanded grip leaves a 43 mm gap around a 30 mm cube; across a grid
-of grips and aims the cube rises at most 6 mm while the jaws shut and settles back on the
-bench. An earlier version of this controller pinned the cube to the fingertips whenever a
+finishes a task. The closed-loop pick bench in MuJoCo is the honest second number: on 16
+pick rows the model holds the cube **2 times on the first turn** and **6 times when it may
+retry from the failure message and a freshly rendered frame**, up to three turns (37.5%).
+The pick aims the closing midpoint and closes to 0.815 (28 mm), one millimetre of squeeze
+per side on a 30 mm cube. The remaining failures are the model pointing at the box on some
+retries, and the jaws not closing on a face at the blue and yellow positions even at a 1 px
+aim. An earlier version of this controller pinned the cube to the fingertips whenever a
 close looked close, which made a miss render as a grasp, and the pick numbers and clips
 before 2026-12-12 come from that. They are withdrawn. The model does not see what it
 holds: two frames of the same pose, one with a cube between the jaws and one without, get

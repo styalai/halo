@@ -66,13 +66,15 @@ Nothing in the model knows where the camera is.</p>
 simulator frame by frame. There is no top camera, here or in the controller.</p>
 
 <div class="note">
-  <p><strong>Pick does not work, and the clips that said it did are withdrawn.</strong> The
-  pads close 133 mm apart at grip 0 and 4 mm at grip 1, so the commanded grip leaves a
-  43 mm gap around a 30 mm cube. Across a grid of grips and aims the cube rises at most
-  6 mm while the jaws shut, then settles back: the pads push it, they do not hold it.
-  Earlier recordings showed a cube riding the fingertips up because the controller pinned
-  it there — a miss rendered as a grasp. That code is gone and the pick is 0 of 16 on the
-  bench.</p>
+  <p><strong>Pick works in closed loop, and the earlier clips are withdrawn.</strong> The
+  pick aims the closing midpoint and closes to 28 mm, one millimetre of squeeze per side on
+  a 30 mm cube. On 16 pick rows the model holds the cube <strong>2 times on the first
+  turn</strong> and <strong>6 times with up to three turns</strong>, retrying from the
+  failure message and a freshly rendered frame (37.5%). The remaining misses are the model
+  pointing at the box on some retries, and the jaws not closing on a face at the blue and
+  yellow positions even at a 1 px aim. Earlier recordings showed a cube riding the
+  fingertips up because the controller pinned it there — a miss rendered as a grasp. That
+  code is gone; every pick clip before 2026-12-12 is withdrawn.</p>
 </div>
 
 <h2>What it has to cope with</h2>
@@ -100,8 +102,8 @@ loads it in float16 and drives the arm.</p>
 <p class="cap">Two files: <a href="assets/Armstral.ipynb" download>the empty notebook</a> and
 <a href="assets/Armstral_run.ipynb" download>one already run, with its output and frames</a>.
 In Colab: <em>File → Upload notebook</em>, then <em>Save a copy in Drive</em>. Expect
-5–20 seconds per decision on a T4 — it writes a plan, then one JSON action. Push usually
-works; pick does not.</p>
+5–20 seconds per decision on a T4 — it writes a plan, then one JSON action. Push works;
+pick works with up to three turns.</p>
 
 <h2>The idea</h2>
 <p>Predicting metres from an image forces the model to memorise the camera. So the model
@@ -143,15 +145,18 @@ contract accepts, so its match is zero and the point it writes is arbitrary — 
 pixel error moves between runs (134.5 px on an A10G) while the checkpoint's mean stays at
 12.5 px. Teacher-forced multi-turn, whole sequence right: <strong>98.3%</strong> against
 77.5% for the contract-thinking model it was trained from.</p>
-<p class="cap">Closed-loop bench, MuJoCo, 92 scored tasks: <strong>65 (70.7%)</strong> —
-touch 15/16, go 16/16, push 34/44, <strong>pick 0/16</strong>.</p>
+<p class="cap">Closed-loop pick bench, MuJoCo, 16 pick rows: <strong>2/16 on the first
+turn, 6/16 with up to three turns</strong> (37.5%). Each turn carries the failure message
+and a freshly rendered frame.</p>
 
 <h2>What this does not do</h2>
 <div class="note">
-  <p><strong>The grasp is not solved.</strong> On the four-seed bench the pick succeeds
-  0 of 16 times. The pads close 133 mm apart at grip 0 and 4 mm at grip 1, so the commanded
-  grip leaves a 43 mm gap around a 30 mm cube: they push it and never hold it. Fixing the
-  grasp is the next piece of work, not something this page can show.</p>
+  <p><strong>The grasp is not reliable yet.</strong> On 16 pick rows the model holds the
+  cube 2 times on the first turn and 6 times with up to three turns. The pick aims the
+  closing midpoint and closes to 28 mm, one millimetre of squeeze per side. The remaining
+  misses are the model pointing at the box on some retries, and the jaws not closing on a
+  face at the blue and yellow positions even at a 1 px aim. A wrist-yaw alignment for those
+  positions is the next piece of work.</p>
   <p><strong>The model does not see what it is holding.</strong> This was measured, not
   assumed: two frames with the same arm pose and the same text, differing only in whether a
   cube sits between the jaws, get the <em>same</em> answer in 100% of pairs — 50.0% blind

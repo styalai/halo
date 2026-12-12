@@ -124,7 +124,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="", help="a model or adapter to score")
     parser.add_argument("--base", default="", help="the base model, scored the same way")
-    parser.add_argument("--data", default="styal/pointing-contract-multiturn")
+    parser.add_argument("--data", default="styal/Armstral-3B-pointing-multiturn")
     parser.add_argument("--split", default="validation")
     parser.add_argument("--limit", type=int, default=20, help="rows per slice")
     parser.add_argument("--slices", type=int, default=3,

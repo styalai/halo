@@ -1,0 +1,521 @@
+{
+ "model": "styal/pointing-halo-multiturn-1e-merged",
+ "rows": [
+  {
+   "seed": 2,
+   "colour": "red",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      209.0,
+      409.0
+     ],
+     "error_px": 11.7,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 10 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      230.0,
+      404.0
+     ],
+     "error_px": 13.5,
+     "rise_mm": 50.8,
+     "message": "pick: jaws 81% closed, 5 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 2,
+   "colour": "green",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      119.0,
+      514.0
+     ],
+     "error_px": 13.6,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 10 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      328.0,
+      465.0
+     ],
+     "error_px": 201.1,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 24 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      387.0,
+      414.0
+     ],
+     "error_px": 272.5,
+     "rise_mm": 0.0,
+     "message": "that is the box, not the bench \u2014 the jaws would go in and jam. Click beside it."
+    }
+   ]
+  },
+  {
+   "seed": 2,
+   "colour": "blue",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      210.0,
+      451.0
+     ],
+     "error_px": 19.0,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 17 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      230.0,
+      437.0
+     ],
+     "error_px": 14.0,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 23 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      230.0,
+      417.0
+     ],
+     "error_px": 34.0,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 34 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 2,
+   "colour": "yellow",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      289.0,
+      474.0
+     ],
+     "error_px": 11.0,
+     "rise_mm": -0.1,
+     "message": "pick: jaws 81% closed, 8 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      288.0,
+      434.0
+     ],
+     "error_px": 40.8,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 26 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      299.0,
+      453.0
+     ],
+     "error_px": 20.0,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 19 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 3,
+   "colour": "red",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      270.0,
+      380.0
+     ],
+     "error_px": 8.5,
+     "rise_mm": -1.7,
+     "message": "pick: down on it, shut"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      250.0,
+      390.0
+     ],
+     "error_px": 23.1,
+     "rise_mm": -0.3,
+     "message": "pick: jaws 81% closed, 20 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      210.0,
+      394.0
+     ],
+     "error_px": 63.3,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 23 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 3,
+   "colour": "green",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      211.0,
+      411.0
+     ],
+     "error_px": 8.5,
+     "rise_mm": 57.6,
+     "message": "pick: jaws 81% closed, 13 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 3,
+   "colour": "blue",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      327.0,
+      447.0
+     ],
+     "error_px": 4.5,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 10 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      399.0,
+      483.0
+     ],
+     "error_px": 77.9,
+     "rise_mm": 0.8,
+     "message": "pick: jaws 82% closed, 7 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      387.0,
+      489.0
+     ],
+     "error_px": 71.2,
+     "rise_mm": 60.1,
+     "message": "pick: jaws 81% closed, 3 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 3,
+   "colour": "yellow",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      240.0,
+      410.0
+     ],
+     "error_px": 28.4,
+     "rise_mm": 0.2,
+     "message": "pick: jaws 81% closed, 12 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      251.0,
+      451.0
+     ],
+     "error_px": 25.5,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 19 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      256.0,
+      441.0
+     ],
+     "error_px": 14.3,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 21 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 4,
+   "colour": "red",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      498.0,
+      371.0
+     ],
+     "error_px": 11.7,
+     "rise_mm": 0.5,
+     "message": "pick: jaws 82% closed, 20 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      499.0,
+      351.0
+     ],
+     "error_px": 16.6,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 20 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      497.0,
+      340.0
+     ],
+     "error_px": 27.3,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 37 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 4,
+   "colour": "green",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      408.0,
+      443.0
+     ],
+     "error_px": 18.0,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 23 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      400.0,
+      414.0
+     ],
+     "error_px": 12.2,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 13 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      407.0,
+      416.0
+     ],
+     "error_px": 11.2,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 22 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 4,
+   "colour": "blue",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      457.0,
+      417.0
+     ],
+     "error_px": 13.9,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 13 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      444.0,
+      427.0
+     ],
+     "error_px": 17.0,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 21 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      457.0,
+      424.0
+     ],
+     "error_px": 18.4,
+     "rise_mm": 0.7,
+     "message": "pick: jaws 82% closed, 22 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 4,
+   "colour": "yellow",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      489.0,
+      389.0
+     ],
+     "error_px": 8.2,
+     "rise_mm": -0.2,
+     "message": "pick: jaws 82% closed, 18 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      456.0,
+      387.0
+     ],
+     "error_px": 31.6,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 34 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      487.0,
+      380.0
+     ],
+     "error_px": 1.0,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 15 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 8,
+   "colour": "red",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      231.0,
+      486.0
+     ],
+     "error_px": 19.4,
+     "rise_mm": 59.1,
+     "message": "pick: jaws 81% closed, 16 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 8,
+   "colour": "green",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      476.0,
+      351.0
+     ],
+     "error_px": 11.3,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 8 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      508.0,
+      371.0
+     ],
+     "error_px": 26.8,
+     "rise_mm": 60.3,
+     "message": "holding the green cube above the bench, jaws closed"
+    }
+   ]
+  },
+  {
+   "seed": 8,
+   "colour": "blue",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      388.0,
+      351.0
+     ],
+     "error_px": 15.8,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 81% closed, 5 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      411.0,
+      361.0
+     ],
+     "error_px": 9.4,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 24 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      387.0,
+      361.0
+     ],
+     "error_px": 16.8,
+     "rise_mm": 55.9,
+     "message": "pick: jaws 81% closed, 29 mm from the nearest cube"
+    }
+   ]
+  },
+  {
+   "seed": 8,
+   "colour": "yellow",
+   "turns": [
+    {
+     "turn": 1,
+     "pixel": [
+      190.0,
+      445.0
+     ],
+     "error_px": 7.8,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 14 mm from the nearest cube"
+    },
+    {
+     "turn": 2,
+     "pixel": [
+      369.0,
+      368.0
+     ],
+     "error_px": 192.8,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 53 mm from the nearest cube"
+    },
+    {
+     "turn": 3,
+     "pixel": [
+      340.0,
+      354.0
+     ],
+     "error_px": 174.5,
+     "rise_mm": 0.0,
+     "message": "pick: jaws 82% closed, 75 mm from the nearest cube"
+    }
+   ]
+  }
+ ]
+}
