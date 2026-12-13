@@ -118,10 +118,14 @@ finds the bench point, and solves the joints. On the first decision of a task th
 also writes a short plan, which is visible in the page's clips and in every transcript.</p>
 
 <h2>Training</h2>
-<p>Two stages on the same model, both on Halo:</p>
-<p><strong>1. Contract and plan.</strong> The primitive grammar and the first-turn
-<code>[THINK]</code> block, on compound rows that carry up to three images.</p>
-<p><strong>2. Multi-turn episodes.</strong> 1,400 conversations from simulated scenes with
+<p>Three stages on the same model, all on Halo:</p>
+<p><strong>1. Pointing.</strong> The jaw-tip pixel on 17,404 synthetic scenes
+(<code>styal/pointing-merged</code>), LoRA rank 8.</p>
+<p><strong>2. Contract and plan.</strong> The primitive grammar and the first-turn
+<code>[THINK]</code> block on 3,300 contract rows
+(<code>styal/pointing-contract-thinking</code>).</p>
+<p><strong>3. Multi-turn episodes.</strong> 1,400 conversations
+(<code>styal/Armstral-3B-pointing-multiturn</code>) from simulated scenes with
 disjoint seeds.
 Each starts with one think block, then answers JSON only, carries an explicit failure and
 retry, and ends with <code>done</code>. Train and validation use disjoint scene seeds

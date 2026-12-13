@@ -20,10 +20,14 @@ or a push with a second pixel for the direction); the arm's own motion estimates
 against bad ones, re-estimated when the reprojection error rises); the pixel becomes a 3D
 ray and the ray becomes a joint solution. Nothing about the camera is stored in the weights,
 so the same checkpoint survives a camera that is moved, and there is no calibration step for
-a person to do. Training is two stages of Halo SFT on 1,400 scripted MuJoCo episodes with
-free labels: a contract-thinking adapter that teaches a short `[THINK]` block on the first
-turn and the primitive grammar, then the submitted multi-turn adapter (LoRA rank 8, one
-epoch) trained on the same episodes with continuation, failure-recovery and `done` turns.
+a person to do. Training is three stages of Halo SFT, all on synthetic MuJoCo data with
+free labels: a pointing adapter on 17,404 scenes (`styal/pointing-merged`) puts the jaw-tip
+pixel on the object; a contract-thinking adapter on 3,300 contract rows
+(`styal/pointing-contract-thinking`) teaches a short `[THINK]` block and the primitive
+grammar; the submitted multi-turn adapter (1,400 episodes,
+`styal/Armstral-3B-pointing-multiturn`, LoRA rank 8, one epoch) adds continuation,
+failure-recovery and `done` turns. The submitted training starts from the public
+contract-thinking merge `styal/pointing-halo-contract-thinking-merged`.
 Everything that is not vision is geometry in `arm-lab/vla/` and `arm-lab/tools/calib_lab.py`.
 
 ## Result
