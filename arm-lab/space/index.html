@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Armstral-3B · one camera · no calibration</title>
+<title>Armstral · a 3B model that points, and a solver that moves</title>
 <style>
   :root { --ink:#101418; --dim:#5b6672; --line:#e2e6ea; --bg:#fbfcfd; --accent:#0b5fff; }
   * { box-sizing:border-box; }
@@ -43,44 +43,61 @@
 <body>
 <main>
 
-<h1>Armstral-3B</h1>
-<p class="lead">A Ministral 3B vision-language model — <strong>Ministral</strong> for the
-arm — drives a 6-axis SO-101 by naming a pixel. Geometry turns the pixel into motion.
-Nothing in the model knows where the camera is.</p>
+<h1>Armstral: a 3B model that points, and a solver that moves</h1>
+<p class="lead">Tell a robot arm what to do. The model only has to point.</p>
+<p class="cap">Team lead: @styalai · White Circle Halo Competition · ft-mistral track</p>
 
-<h2>What it does</h2>
+<h2>1. What we built, and why it matters</h2>
+<p>Most robot-control models try to output motion: joint angles, metric coordinates, action
+tokens. That ties them to one arm, one camera and one scene, and it asks a lot of a small
+model.</p>
+<p>So we changed the question. Armstral is a fine-tune of Ministral 3 3B Reasoning that looks
+at one camera image and answers with a single JSON object: an action and a pixel in that
+image.</p>
+<pre>{"action": "pick", "object": [218, 415]}</pre>
+<p>That is the whole job. A geometric solver turns the pixel into a position in 3D and moves
+the arm. The model never learns kinematics or the camera's pose, which makes it small, easy
+to train, and designed to move between setups without retraining.</p>
+
+<h2>What it does, on the front camera</h2>
 <div class="grid">
   <div>
     <video src="assets/push.mp4" controls muted playsinline loop></video>
     <p class="cap"><strong>Push, red — completed.</strong> 19 mm toward the target, 4 mm off
-    line, the cube moved by the pads. Push succeeds 34 of 44 times on the closed-loop
-    bench.</p>
+    line. Push succeeds 34 of 44 times on the closed-loop bench.</p>
   </div>
   <div>
     <video src="assets/push-green.mp4" controls muted playsinline loop></video>
-    <p class="cap"><strong>Push, green — completed.</strong> 31 mm toward the target, 0 mm off
-    line. Same model, same controller, a different colour and a different scene seed.</p>
+    <p class="cap"><strong>Push, green — completed.</strong> 31 mm toward the target, 0 mm
+    off line. Same model, same controller, a different colour and a different scene seed.</p>
   </div>
 </div>
 <p class="cap">Each clip is the single front camera the model sees, recorded from the
 simulator frame by frame. There is no top camera, here or in the controller.</p>
 
-<div class="note">
-  <p><strong>Pick works in closed loop, and the earlier clips are withdrawn.</strong> The
-  pick aims the closing midpoint and closes to 28 mm, one millimetre of squeeze per side on
-  a 30 mm cube. On 16 pick rows the model holds the cube <strong>2 times on the first
-  turn</strong> and <strong>6 times with up to three turns</strong>, retrying from the
-  failure message and a freshly rendered frame (37.5%). The remaining misses are the model
-  pointing at the box on some retries, and the jaws not closing on a face at the blue and
-  yellow positions even at a 1 px aim. Earlier recordings showed a cube riding the
-  fingertips up because the controller pinned it there — a miss rendered as a grasp. That
-  code is gone; every pick clip before 2026-12-12 is withdrawn.</p>
-</div>
-
-<h2>What it has to cope with</h2>
-<p>The training scenes are not four identical cubes. Objects vary in form, colour and size:
-a cube, a slab, a prism or a cylinder, in red, green, blue, yellow, orange or purple, small,
-medium or large — with the camera jittered per scene and the arm starting anywhere.</p>
+<h2>2. How it works</h2>
+<p><strong>The solver.</strong> Each setup needs a one-time 16-point calibration: move the
+jaw tip to 16 positions and mark each one in the image. The arm knows its own joint angles, so
+each pose is a 2D–3D correspondence. A direct linear transform over them gives the camera
+projection, RANSAC rejects bad pointings, and the reprojection error is monitored. From then
+on, any pixel becomes a 3D ray from the camera; the solver intersects it with the table, runs
+inverse kinematics and executes the action. A new arm, scene or camera means a new
+calibration, not a new model.</p>
+<p><strong>Three training stages</strong>, all Halo SFT on synthetic MuJoCo scenes with free
+labels:</p>
+<ol>
+  <li><strong>Pointing.</strong> Ministral's fine-grained vision is weak out of the box, so we
+  first teach it to point at named objects: 17,404 scenes, 1,744 steps
+  (<code>styal/pointing-merged</code>).</li>
+  <li><strong>Action choice.</strong> It learns which action fits the task and the image, and
+  the JSON shape of each: 3,300 rows, 1,125 steps
+  (<code>styal/pointing-contract-thinking</code>).</li>
+  <li><strong>Multi-turn.</strong> It learns to chain actions with a short reasoning block
+  between turns: 1,400 episodes, 350 steps
+  (<code>styal/Armstral-3B-pointing-multiturn</code>).</li>
+</ol>
+<p>LoRA rank 8, alpha 16, dropout 0.05, on the vision-tower attention and the language
+attention/MLP projections; 640×640 images, 4,096-token sequences, effective batch 8.</p>
 <div class="strip">
   <img src="assets/scenes/scene-2.jpg" alt="bench with a red slab, a green slab and two prisms">
   <img src="assets/scenes/scene-3.jpg" alt="bench with a blue slab and prisms">
@@ -89,9 +106,38 @@ medium or large — with the camera jittered per scene and the arm starting anyw
   <img src="assets/scenes/scene-6.jpg" alt="bench with a yellow cube and purple props">
   <img src="assets/scenes/scene-7.jpg" alt="bench with yellow and red cylinders">
 </div>
-<p class="cap">Six of the training scenes, rendered from the same camera the model gets. The
-clips above drive the four standard cubes, which is the bench the closed-loop bench scores;
-driving the drawn props end to end is not finished.</p>
+<p class="cap">Six of the training scenes, rendered from the same camera the model gets.
+Objects vary in form, colour and size — cube, slab, prism or cylinder, six colours, three
+sizes — with the camera jittered per scene.</p>
+<p><strong>Not shipped: a reinforcement-learning stage.</strong> It was tried for multi-task
+behaviour and did not beat stage 3 on the measured results, so it is not in the submission.</p>
+
+<h2>3. Results</h2>
+<table>
+  <tr><th>metric</th><th class="num">base model</th><th class="num">Armstral-3B</th></tr>
+  <tr><td>Action-type accuracy</td><td class="num">0.0%</td><td class="num">100.0%</td></tr>
+  <tr><td>Pointing error, mean</td><td class="num">126.4 px</td><td class="num">12.5 px</td></tr>
+  <tr><td>Pointing error, three slices</td><td class="num">32.6 / 180.8 / 165.9</td><td class="num">12.0 / 11.9 / 13.5</td></tr>
+  <tr><td>Single-action success, MuJoCo</td><td class="num">—</td><td class="num">touch 15/16 · go 16/16 · push 34/44 · pick 2/16</td></tr>
+  <tr><td>Multi-step success, MuJoCo</td><td class="num">—</td><td class="num">pick 6/16 with up to 3 turns</td></tr>
+</table>
+<p class="cap">Pointing error is the mean distance between the point the model names and the
+true point, over three 20-row slices of the held-out split; action-type accuracy is the
+fraction of rows where the named action is right. One command, one RTX 6000 PRO, 6 minutes
+with both models downloaded. The base model names no action the contract accepts, so its
+match is zero and the point it writes is arbitrary — which is why its pixel error moves
+between runs (134.5 px on an A10G) while the checkpoint stays at 12.5 px. Teacher-forced
+multi-turn, whole sequence right: <strong>98.3%</strong> against 77.5% for the
+contract-thinking model it was trained from.</p>
+<p class="cap">Closed-loop success is the 92-task bench: touch, go and push with the standard
+controller; pick is the 16-row pick bench, 2/16 on the first turn and 6/16 when the model may
+retry from the failure message and a freshly rendered frame, up to three turns.</p>
+<p><strong>Where we are.</strong> Single-action pointing is the strong part: 100.0% action
+match at 12.5 px mean error, against 0.0% and 126.4 px for the base model. Multi-step
+sequencing is where a 3B model hits its limit: 6/16 pick episodes succeed with up to three
+tries, 2/16 on the first. We evaluated in simulation on one arm. The transfer claim comes from
+the design: the model outputs only image points, and the solver and calibration carry the
+embodiment. We have not run it on a second arm yet, and that is the next experiment.</p>
 
 <h2>Try it yourself</h2>
 <p>There is a Colab notebook that runs the model and the simulator on a <strong>free T4</strong>.
@@ -105,70 +151,21 @@ In Colab: <em>File → Upload notebook</em>, then <em>Save a copy in Drive</em>.
 5–20 seconds per decision on a T4 — it writes a plan, then one JSON action. Push works;
 pick works with up to three turns.</p>
 
-<h2>The idea</h2>
-<p>Predicting metres from an image forces the model to memorise the camera. So the model
-never predicts metres. Each turn it answers one JSON object naming an intent and a pixel in
-the image it was given:</p>
-<pre>{"action": "pick",  "object": [218, 415]}
-{"action": "place", "object": [356, 316]}
-{"action": "push",  "object": [92, 460], "toward": [171, 460]}
-{"action": "done"}</pre>
-<p>The controller owns the rest: it turns the pixel into a ray through a calibrated camera,
-finds the bench point, and solves the joints. On the first decision of a task the model
-also writes a short plan, which is visible in the page's clips and in every transcript.</p>
-
-<h2>Training</h2>
-<p>Three stages on the same model, all on Halo:</p>
-<p><strong>1. Pointing.</strong> The jaw-tip pixel on 17,404 synthetic scenes
-(<code>styal/pointing-merged</code>), LoRA rank 8.</p>
-<p><strong>2. Contract and plan.</strong> The primitive grammar and the first-turn
-<code>[THINK]</code> block on 3,300 contract rows
-(<code>styal/pointing-contract-thinking</code>).</p>
-<p><strong>3. Multi-turn episodes.</strong> 1,400 conversations
-(<code>styal/Armstral-3B-pointing-multiturn</code>) from simulated scenes with
-disjoint seeds.
-Each starts with one think block, then answers JSON only, carries an explicit failure and
-retry, and ends with <code>done</code>. Train and validation use disjoint scene seeds
-(10000+ against 20000+). This is the submitted adapter: LoRA rank 8, one epoch, 350 steps.</p>
-<p><strong>Not shipped: a preference stage.</strong> Rejection-sampled pairs from measured
-runs — tried, kept when the episode's own reward was higher. It trained and moved preference
-accuracy above chance, but 19 pairs could not beat the noise of the closed-loop bench, so it
-is not the model on this page.</p>
-
-<h2>Results</h2>
-<table>
-  <tr><th></th><th class="num">base model</th><th class="num">this model</th></tr>
-  <tr><td>Action named correctly</td><td class="num">0.0%</td><td class="num">100%</td></tr>
-  <tr><td>Pixel error, mean</td><td class="num">126.4 px</td><td class="num">12.5 px</td></tr>
-  <tr><td>Pixel error, three slices</td><td class="num">32.6 / 180.8 / 165.9</td><td class="num">12.0 / 11.9 / 13.5</td></tr>
-  <tr><td>Usable answers</td><td class="num">100%</td><td class="num">100%</td></tr>
-</table>
-<p class="cap">One command, one RTX 6000 PRO, three independent 20-row slices of the 120-row
-held-out split, 6 minutes with both models downloaded. The base model names no action the
-contract accepts, so its match is zero and the point it writes is arbitrary — that is why its
-pixel error moves between runs (134.5 px on an A10G) while the checkpoint's mean stays at
-12.5 px. Teacher-forced multi-turn, whole sequence right: <strong>98.3%</strong> against
-77.5% for the contract-thinking model it was trained from.</p>
-<p class="cap">Closed-loop pick bench, MuJoCo, 16 pick rows: <strong>2/16 on the first
-turn, 6/16 with up to three turns</strong> (37.5%). Each turn carries the failure message
-and a freshly rendered frame.</p>
-
 <h2>What this does not do</h2>
 <div class="note">
-  <p><strong>The grasp is not reliable yet.</strong> On 16 pick rows the model holds the
-  cube 2 times on the first turn and 6 times with up to three turns. The pick aims the
-  closing midpoint and closes to 28 mm, one millimetre of squeeze per side. The remaining
-  misses are the model pointing at the box on some retries, and the jaws not closing on a
-  face at the blue and yellow positions even at a 1 px aim. A wrist-yaw alignment for those
-  positions is the next piece of work.</p>
-  <p><strong>The model does not see what it is holding.</strong> This was measured, not
-  assumed: two frames with the same arm pose and the same text, differing only in whether a
-  cube sits between the jaws, get the <em>same</em> answer in 100% of pairs — 50.0% blind
-  accuracy, i.e. chance. Whether the jaws hold something is reported by the controller's own
-  state, the way a real arm reports its grip. That is a legitimate design, but it is not
-  vision, and a slipped cube would fool it.</p>
-  <p><strong>Not a real robot.</strong> Everything here runs in MuJoCo. Transfer to hardware
-  is the point of the design — pixels, not metres — but it has not been done.</p>
+  <p><strong>The grasp is not reliable yet.</strong> On 16 pick rows the model holds the cube
+  2 times on the first turn and 6 times with up to three turns. The pick aims the closing
+  midpoint and closes to 28 mm, one millimetre of squeeze per side. The remaining misses are
+  the model pointing at the box on some retries, and the jaws not closing on a face at the
+  blue and yellow positions even at a 1 px aim.</p>
+  <p><strong>The model does not see what it is holding.</strong> Two frames with the same arm
+  pose and the same text, differing only in whether a cube sits between the jaws, get the
+  <em>same</em> answer in 100% of pairs. Whether the jaws hold something is reported by the
+  controller's own state, the way a real arm reports its grip. That is a legitimate design,
+  but it is not vision, and a slipped cube would fool it.</p>
+  <p><strong>Compound instructions</strong> are not reliable. <strong>Not a real robot:</strong>
+  everything here runs in MuJoCo. Transfer to hardware is the point of the design — pixels,
+  not metres — but it has not been done.</p>
 </div>
 
 <h2>Reproduce</h2>
@@ -177,26 +174,24 @@ python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
                            --model styal/Armstral-3B --limit 20 --slices 3</pre>
 <p>The training recipe, all three stages from the base model:</p>
 <pre>FULL=1 bash competition/reproduce.sh</pre>
-<p>It trains pointing (17,404 rows, 1,744 steps), contract and plan (3,300 rows, 1,125
-steps) and multi-turn (1,400 rows, 350 steps), merges each, and scores the base and the
-final merge. Measured on an RTX 6000 PRO: <strong>6,235 s (1.7 hours)</strong> — pointing
-3,337 s, contract 1,665 s, multi-turn 780 s, merges 116 s, eval 337 s. The full retrain
-scores 100.0% action match and <strong>12.2 px</strong> (12.0 / 12.1 / 12.4), against the
-shipped 12.5; the receipt is <code>runs/reproduce/repro_receipt.json</code>. Without
-<code>FULL=1</code> the same script
-runs only the submitted multi-turn stage from the public stage-1 merge in 20 minutes
-(815 s training, 37 s merge, 322 s eval); that reproduced merge scores 100.0% action match
-and <strong>12.9 px</strong> (12.5 / 13.3 / 12.9 per slice), within 0.4 px of the shipped
-12.5.</p>
+<p>It trains pointing (17,404 rows, 1,744 steps), action choice (3,300 rows, 1,125 steps) and
+multi-turn (1,400 rows, 350 steps), merges each, and scores the base and the final merge.
+Measured on an RTX 6000 PRO: <strong>6,235 s (1.7 hours)</strong> — pointing 3,337 s, action
+choice 1,665 s, multi-turn 780 s, merges 116 s, eval 337 s. The full retrain scores 100.0%
+action match and <strong>12.2 px</strong> (12.0 / 12.1 / 12.4), against the shipped 12.5; the
+receipt is <code>runs/reproduce/repro_receipt.json</code>. Without <code>FULL=1</code> the
+same script runs only the submitted multi-turn stage from the public stage-1 merge in 20
+minutes (815 s training, 37 s merge, 322 s eval), and that reproduced merge scores 100.0%
+action match and 12.9 px, within 0.4 px of the shipped 12.5.</p>
 <p>The configs are <code>arm-lab/configs/halo-sft-v3-exact.yaml</code>,
-<code>halo-sft-contract-thinking.yaml</code> and <code>halo-sft-multiturn.yaml</code>:
-LoRA rank 8, 4,096-token sequences. The clips above come from the same controller,
-recorded frame by frame while the episode ran.</p>
+<code>halo-sft-contract-thinking.yaml</code> and <code>halo-sft-multiturn.yaml</code>.</p>
 
 <h2>Files</h2>
 <ul>
   <li><a href="https://huggingface.co/styal/Armstral-3B">Model — styal/Armstral-3B</a></li>
-  <li><a href="https://huggingface.co/datasets/styal/Armstral-3B-pointing-multiturn">Dataset</a> — the multi-turn set with its images</li>
+  <li><a href="https://huggingface.co/datasets/styal/Armstral-3B-pointing-multiturn">Multi-turn dataset</a></li>
+  <li><a href="https://huggingface.co/datasets/styal/pointing-contract-thinking">Action-choice dataset</a></li>
+  <li><a href="https://huggingface.co/datasets/styal/pointing-merged">Pointing dataset</a></li>
   <li>Code — <code>arm-lab/</code> in the public fork of <code>whitecircle/halo</code></li>
 </ul>
 
@@ -206,8 +201,7 @@ evaluation, and the closed-loop bench; plus the model, the datasets and this Spa
 <strong>MuJoCo</strong> 4.1.0 — the simulator behind every frame. Nothing else ran on a
 partner platform.</p>
 <p>Built on <code>Ministral-3-3B-Reasoning-2512</code> (Mistral AI), the SO-101 arm model
-from LeRobot, and Halo 1.3.0 as the training framework. The multi-turn dataset
-<code>styal/Armstral-3B-pointing-multiturn</code> is ours.</p>
+from LeRobot, and Halo 1.3.0 as the training framework.</p>
 
 <footer>
   <p>Armstral · Team lead: @styalai · White Circle Halo Competition · ft-mistral track</p>

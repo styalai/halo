@@ -13,22 +13,27 @@
 
 ## What changed and why
 
-The model answers with pixels, never with a position in metres. One fixed camera watches
-the bench; the model names the point it wants in that image (`{"action":"pick","object":[218,415]}`,
-or a push with a second pixel for the direction); the arm's own motion estimates the camera
-(projection matrix by direct linear transform over six or more posed pointings, RANSAC
-against bad ones, re-estimated when the reprojection error rises); the pixel becomes a 3D
-ray and the ray becomes a joint solution. Nothing about the camera is stored in the weights,
-so the same checkpoint survives a camera that is moved, and there is no calibration step for
-a person to do. Training is three stages of Halo SFT, all on synthetic MuJoCo data with
-free labels: a pointing adapter on 17,404 scenes (`styal/pointing-merged`) puts the jaw-tip
-pixel on the object; a contract-thinking adapter on 3,300 contract rows
-(`styal/pointing-contract-thinking`) teaches a short `[THINK]` block and the primitive
-grammar; the submitted multi-turn adapter (1,400 episodes,
-`styal/Armstral-3B-pointing-multiturn`, LoRA rank 8, one epoch) adds continuation,
-failure-recovery and `done` turns. The submitted training starts from the public
-contract-thinking merge `styal/pointing-halo-contract-thinking-merged`.
-Everything that is not vision is geometry in `arm-lab/vla/` and `arm-lab/tools/calib_lab.py`.
+Most robot-control models output motion — joint angles, metres, action tokens — which ties
+them to one arm, one camera and one scene, and asks a lot of a small model. Armstral changes
+the question: it is a fine-tune of Ministral 3 3B Reasoning that looks at one camera image and
+answers one JSON object naming an action and a pixel (`{"action":"pick","object":[218,415]}`,
+or a push with a second pixel for the direction). A geometric solver turns the pixel into a
+position in 3D and moves the arm; the model never learns kinematics or the camera pose.
+
+The solver: a one-time 16-point calibration moves the jaw tip through 16 poses and marks each
+one in the image. The arm's own joint angles give the 3D, so every pose is a 2D–3D
+correspondence. A direct linear transform over them gives the camera projection, RANSAC
+rejects bad pointings, and the reprojection error is monitored. A pixel becomes a 3D ray, the
+ray meets the bench, and the point becomes a joint solution. A new arm, bench or camera means
+a new calibration, not a new model.
+
+Training is three stages of Halo SFT on synthetic MuJoCo data with free labels, all public:
+pointing (17,404 scenes, `styal/pointing-merged`), action choice (3,300 rows,
+`styal/pointing-contract-thinking`), and the submitted multi-turn adapter (1,400 episodes,
+`styal/Armstral-3B-pointing-multiturn`, LoRA rank 8) with continuation, failure-recovery and
+`done` turns. A fourth stage, reinforcement learning for multi-task, did not beat stage 3 and
+is not shipped. Everything that is not vision is geometry in `arm-lab/vla/` and
+`arm-lab/tools/calib_lab.py`.
 
 ## Result
 
@@ -41,6 +46,11 @@ one command, one RTX 6000 PRO. Greedy decoding, so a slice is a data replicate, 
 | Mean pixel error | 126.4 px | **12.5 px** |
 | Slice 0 / 1 / 2, pixel error | 32.6 / 180.8 / 165.9 | 12.0 / 11.9 / 13.5 |
 | Usable answers | 100% | 100% |
+
+Closed loop in MuJoCo: on the 92-task bench, touch 15/16, go 16/16, push 34/44; on the
+16-row pick bench, **2/16 on the first turn and 6/16 with up to three turns** (37.5%). The
+full retrain from the base reproduces the checkpoint: 100.0% action match and 12.2 px
+(12.0 / 12.1 / 12.4).
 
 The base model is fluent about the scene and names no action the contract accepts, so its
 action match is zero on all three slices; its pixel error is the distance between the point
@@ -67,10 +77,10 @@ FULL=1 bash competition/reproduce.sh
 ```
 
 It trains all three stages from the base model — pointing on `styal/pointing-merged`
-(17,404 rows, 1,744 steps), contract and plan on `styal/pointing-contract-thinking`
+(17,404 rows, 1,744 steps), action choice on `styal/pointing-contract-thinking`
 (3,300 rows, 1,125 steps), multi-turn on `styal/Armstral-3B-pointing-multiturn`
 (1,400 rows, 350 steps) — merges each, and scores the base and the final merge. Measured
-on an RTX 6000 PRO: **6,235 s (1.7 hours)** — pointing 3,337 s, contract 1,665 s,
+on an RTX 6000 PRO: **6,235 s (1.7 hours)** — pointing 3,337 s, action choice 1,665 s,
 multi-turn 780 s, merges 116 s, eval 337 s. The full retrain scores 100.0% action match
 and **12.2 px** (12.0 / 12.1 / 12.4), against the shipped 12.5. The receipt is
 `runs/reproduce/repro_receipt.json`.
