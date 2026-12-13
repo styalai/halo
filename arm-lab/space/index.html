@@ -47,11 +47,11 @@
 <p class="lead">Tell a robot arm what to do. The model only has to point.</p>
 <p class="cap">Team lead: @styalai · White Circle Halo Competition · ft-mistral track</p>
 
-<h2>1. What we built, and why it matters</h2>
+<h2>1. What I built</h2>
 <p>Most robot-control models try to output motion: joint angles, metric coordinates, action
 tokens. That ties them to one arm, one camera and one scene, and it asks a lot of a small
 model.</p>
-<p>So we changed the question. Armstral is a fine-tune of Ministral 3 3B Reasoning that looks
+<p>So I changed the question. Armstral is a fine-tune of Ministral 3 3B Reasoning that looks
 at one camera image and answers with a single JSON object: an action and a pixel in that
 image.</p>
 <pre>{"action": "pick", "object": [218, 415]}</pre>
@@ -86,7 +86,7 @@ calibration, not a new model.</p>
 <p><strong>Three training stages</strong>, all Halo SFT on synthetic MuJoCo scenes with free
 labels:</p>
 <ol>
-  <li><strong>Pointing.</strong> Ministral's fine-grained vision is weak out of the box, so we
+  <li><strong>Pointing.</strong> Ministral's fine-grained vision is weak out of the box, so I
   first teach it to point at named objects: 17,404 scenes, 1,744 steps
   (<code>styal/pointing-merged</code>).</li>
   <li><strong>Action choice.</strong> It learns which action fits the task and the image, and
@@ -132,12 +132,12 @@ contract-thinking model it was trained from.</p>
 <p class="cap">Closed-loop success is the 92-task bench: touch, go and push with the standard
 controller; pick is the 16-row pick bench, 2/16 on the first turn and 6/16 when the model may
 retry from the failure message and a freshly rendered frame, up to three turns.</p>
-<p><strong>Where we are.</strong> Single-action pointing is the strong part: 100.0% action
+<p><strong>Where I stand.</strong> Single-action pointing is the strong part: 100.0% action
 match at 12.5 px mean error, against 0.0% and 126.4 px for the base model. Multi-step
 sequencing is where a 3B model hits its limit: 6/16 pick episodes succeed with up to three
-tries, 2/16 on the first. We evaluated in simulation on one arm. The transfer claim comes from
+tries, 2/16 on the first. I evaluated in simulation on one arm. The transfer claim comes from
 the design: the model outputs only image points, and the solver and calibration carry the
-embodiment. We have not run it on a second arm yet, and that is the next experiment.</p>
+embodiment. I have not run it on a second arm yet, and that is the next experiment.</p>
 
 <h2>Try it yourself</h2>
 <p>There is a Colab notebook that runs the model and the simulator on a <strong>free T4</strong>.
@@ -202,6 +202,33 @@ evaluation, and the closed-loop bench; plus the model, the datasets and this Spa
 partner platform.</p>
 <p>Built on <code>Ministral-3-3B-Reasoning-2512</code> (Mistral AI), the SO-101 arm model
 from LeRobot, and Halo 1.3.0 as the training framework.</p>
+
+<h2>The solver, in detail</h2>
+<p><strong>The camera model.</strong> A pinhole camera maps a 3D point <code>X</code> to a
+pixel <code>x</code> through a 3×4 projection matrix <code>P</code>: <code>x ∼ P X</code>.
+<code>P</code> has 11 degrees of freedom, and each 3D–2D pair gives two linear equations, so
+six pairs already determine it. The 16-pose calibration is what supplies them: the arm moves
+the jaw tip to 16 poses, forward kinematics gives the 3D point of each, and the jaw tip is
+marked in the image.</p>
+<p><strong>Direct linear transform.</strong> The 16 poses give a 32-row linear system
+<code>A p = 0</code>. Normalizing the image and the world coordinates (Hartley) keeps the two
+scales weighted equally; the right singular vector of the smallest singular value of
+<code>A</code> is the projection. A RANSAC fit over subsets rejects a mis-marked tip, whose
+residual is large. The reprojection error <code>‖x − P X‖</code> over poses the fit did not
+use is the number watched: the saved camera reprojects at 4.1 px median on held-out
+poses.</p>
+<p><strong>Pixel to ray.</strong> Split <code>P = [M | p₄]</code>, with <code>M</code> the
+3×3 left block. The camera centre is <code>C = −M⁻¹ p₄</code>. The ray through pixel
+<code>(u, v, 1)</code> is <code>X(λ) = C + λ M⁻¹ (u, v, 1)</code>.</p>
+<p><strong>Ray to the bench.</strong> The bench is the plane <code>z = z_b</code>.
+Substituting <code>X(λ)</code> gives
+<code>λ = (z_b − C_z) / (M⁻¹ (u, v, 1))_z</code> and the point <code>C + λ d</code>. A pixel
+above the horizon gives <code>λ ≤ 0</code> and is refused rather than clamped.</p>
+<p><strong>Action.</strong> A pick or a touch moves the fixed jaw tip to that bench point and
+descends. A push uses the line from the object pixel to the destination pixel, places the shut
+fingertip behind the object on that line and shoves along it. The joint solution is an
+inverse-kinematics solve seeded from the ready pose, so the same pixel always gives the same
+branch.</p>
 
 <footer>
   <p>Armstral · Team lead: @styalai · White Circle Halo Competition · ft-mistral track</p>

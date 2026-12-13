@@ -11,7 +11,7 @@
 - Branch of the public fork that holds the final code: armstral-3b
 - Training and eval data: styal/Armstral-3B-pointing-multiturn (public)
 
-## What changed and why
+## What changed
 
 Most robot-control models output motion — joint angles, metres, action tokens — which ties
 them to one arm, one camera and one scene, and asks a lot of a small model. Armstral changes
