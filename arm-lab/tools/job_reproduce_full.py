@@ -21,10 +21,13 @@ cp -a /code/repo/halo /code/repo/scripts /tmp/work/
 mkdir -p /tmp/work/competition /tmp/work/arm-lab/configs
 cp /code/submission/competition/reproduce.sh /tmp/work/competition/
 cp /code/submission/competition/eval.py /tmp/work/competition/
+cp /code/submission/arm-lab/configs/halo-sft-v3-exact.yaml /tmp/work/arm-lab/configs/
+cp /code/submission/arm-lab/configs/halo-sft-contract-thinking.yaml /tmp/work/arm-lab/configs/
 cp /code/submission/arm-lab/configs/halo-sft-multiturn.yaml /tmp/work/arm-lab/configs/
 chmod +x /tmp/work/competition/reproduce.sh
 cd /tmp/work
 export RUN_ROOT=/tmp/reproduce
+export FULL=1
 bash competition/reproduce.sh
 python - <<'PY2'
 from huggingface_hub import HfApi
