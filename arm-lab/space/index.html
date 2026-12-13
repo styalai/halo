@@ -124,18 +124,23 @@ behaviour and did not beat stage 3 on the measured results, so it is not in the 
 </table>
 <p class="cap"><strong>How these numbers are measured.</strong> Pointing error is the mean
 pixel distance between the point the model names and the true point; action-type accuracy is
-the fraction of rows where the named action is right. Both are scored on three disjoint 20-row
-slices of the held-out split, by one command on one RTX 6000 PRO, in 6 minutes with both
-models downloaded. The base model names no action the contract accepts, so its action match is
-zero and the pixel it writes is arbitrary; that is why its error moves between runs (134.5 px
-on an A10G, 126.4 px here) while the checkpoint stays at 12.5 px. Teacher-forced multi-turn,
-with the whole sequence scored: <strong>98.3%</strong> against 77.5% for the contract-thinking
-model it was trained from.</p>
-<p class="cap"><strong>How the closed loop is scored.</strong> The 92-task bench runs touch, go
-and push with the same controller. The pick is scored on 16 rows: the model holds the cube
-<strong>2 times on the first turn</strong> and <strong>6 times</strong> when it may retry from
-the failure message and a freshly rendered frame, up to three turns. Every episode runs in
-MuJoCo, from the model's own front camera.</p>
+the fraction of rows where the named action is right. Everything is one command on one RTX
+6000 PRO, 6 minutes with both models downloaded. The base model names no action the contract
+accepts, so its action match is zero and the pixel it writes is arbitrary; that is why its
+error moves between runs (134.5 px on an A10G, 126.4 px here) while the checkpoint stays at
+12.5 px. Every closed-loop episode runs in MuJoCo, from the model's own front camera.</p>
+<ul class="cap" style="margin:0 0 28px 0; padding-left:20px;">
+  <li><strong>Pointing, held-out.</strong> Three disjoint 20-row slices: action-type accuracy
+  <strong>100.0%</strong> against 0.0% for the base model, mean pixel error <strong>12.5 px</strong>
+  against 126.4 px.</li>
+  <li><strong>Teacher-forced multi-turn.</strong> Whole sequence right <strong>98.3%</strong>,
+  against 77.5% for the contract-thinking model it was trained from.</li>
+  <li><strong>92-task closed-loop bench.</strong> touch 15/16, go 16/16, push 34/44, all with
+  the same controller.</li>
+  <li><strong>Pick, 16 rows.</strong> The model holds the cube <strong>2 times on the first
+  turn</strong> and <strong>6 times</strong> when it may retry from the failure message and a
+  freshly rendered frame, up to three turns.</li>
+</ul>
 <p><strong>Where I stand.</strong> Single-action pointing is the strong part: 100.0% action
 match at 12.5 px mean error, against 0.0% and 126.4 px for the base model. Multi-step
 sequencing is where a 3B model hits its limit: 6/16 pick episodes succeed with up to three
