@@ -37,8 +37,10 @@ is not shipped. Everything that is not vision is geometry in `arm-lab/vla/` and
 
 ## Result
 
-Held-out pointing task, three independent 20-row slices of the 120-row validation split,
-one command, one RTX 6000 PRO. Greedy decoding, so a slice is a data replicate, not a seed.
+One command, one RTX 6000 PRO; 6 minutes with both models downloaded. Greedy decoding, so a
+slice is a data replicate, not a seed. Pointing error is the mean pixel distance between the
+named point and the true one; action-type accuracy is the fraction of rows where the action is
+right.
 
 | | base `Ministral-3-3B-Reasoning-2512` | **Armstral-3B** |
 |---|---|---|
@@ -47,16 +49,18 @@ one command, one RTX 6000 PRO. Greedy decoding, so a slice is a data replicate, 
 | Slice 0 / 1 / 2, pixel error | 32.6 / 180.8 / 165.9 | 12.0 / 11.9 / 13.5 |
 | Usable answers | 100% | 100% |
 
-Closed loop in MuJoCo: on the 92-task bench, touch 15/16, go 16/16, push 34/44; on the
-16-row pick bench, **2/16 on the first turn and 6/16 with up to three turns** (37.5%). The
-full retrain from the base reproduces the checkpoint: 100.0% action match and 12.2 px
-(12.0 / 12.1 / 12.4).
+Closed loop in MuJoCo, from the model's own front camera: on the 92-task bench touch 15/16, go
+16/16, push 34/44; on the 16-row pick bench **2/16 on the first turn and 6/16 with up to three
+turns** (37.5%), each retry carrying the failure message and a freshly rendered frame. The full
+retrain from the base reproduces the checkpoint: 100.0% action match and 12.2 px (12.0 / 12.1 /
+12.4).
 
-The base model is fluent about the scene and names no action the contract accepts, so its
-action match is zero on all three slices; its pixel error is the distance between the point
-it happens to write and the true one, which is why it moves between runs (134.5 px on an
-A10G, 126.4 px on the RTX 6000 PRO) while the checkpoint's mean stays at 12.5 px. Training
-data (scene seeds 10000+) and eval data (seeds 20000+) share no scene, episode or image.
+The base model names no action the contract accepts, so its match is zero on all three slices
+and the point it writes is arbitrary; that is why its pixel error moves between runs (134.5 px
+on an A10G, 126.4 px on the RTX 6000 PRO) while the checkpoint stays at 12.5 px. Teacher-forced
+multi-turn, whole sequence right: 98.3% against 77.5% for the contract-thinking model it was
+trained from. Training data (scene seeds 10000+) and eval data (seeds 20000+) share no scene,
+episode or image.
 
 ## How to reproduce
 
