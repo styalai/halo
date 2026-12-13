@@ -180,7 +180,7 @@ final_review: true
 #      for example trajectories.tar.gz.
 trajectories: []
 builds_on: []
-writeup: "https://huggingface.co/spaces/styal/halo-arm"
+writeup: "https://huggingface.co/spaces/styal/armstral"
 artifacts:
   - "competition/artifacts/eval-three-rtx.json"
   - "competition/artifacts/eval-three-rtx.log"

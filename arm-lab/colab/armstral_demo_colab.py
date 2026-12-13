@@ -26,7 +26,7 @@ import urllib.request  # noqa: E402
 import zipfile  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-CODE_ZIP = "https://huggingface.co/spaces/styal/halo-arm/resolve/main/assets/arm-lab.zip"
+CODE_ZIP = "https://huggingface.co/spaces/styal/armstral/resolve/main/assets/arm-lab.zip"
 MODEL = "styal/pointing-halo-contract-thinking-merged"
 ROOT = Path("/content/arm-lab")
 TASK = os.environ.get("ARMSTRAL_TASK", "push the red cube left")
