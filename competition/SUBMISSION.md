@@ -69,8 +69,11 @@ FULL=1 bash competition/reproduce.sh
 It trains all three stages from the base model — pointing on `styal/pointing-merged`
 (17,404 rows, 1,744 steps), contract and plan on `styal/pointing-contract-thinking`
 (3,300 rows, 1,125 steps), multi-turn on `styal/Armstral-3B-pointing-multiturn`
-(1,400 rows, 350 steps) — merges each, and scores the base and the final merge. About
-2.3 hours on an RTX 6000 PRO; the receipt is `runs/reproduce/repro_receipt.json`.
+(1,400 rows, 350 steps) — merges each, and scores the base and the final merge. Measured
+on an RTX 6000 PRO: **6,235 s (1.7 hours)** — pointing 3,337 s, contract 1,665 s,
+multi-turn 780 s, merges 116 s, eval 337 s. The full retrain scores 100.0% action match
+and **12.2 px** (12.0 / 12.1 / 12.4), against the shipped 12.5. The receipt is
+`runs/reproduce/repro_receipt.json`.
 
 Without `FULL=1` the same script runs only the submitted multi-turn stage from the public
 stage-1 merge, in **20 minutes** (815 s training, 37 s merge, 322 s eval); that reproduced

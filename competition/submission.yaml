@@ -134,8 +134,8 @@ finetune:
   recipe: "arm-lab/configs/halo-sft-multiturn.yaml"
   # The whole training recipe: all three stages from the base model, each trained and
   # merged in turn (pointing 17,404 rows, contract 3,300, multi-turn 1,400), then the
-  # eval. About 2.3 hours. Without FULL=1 the same script runs only the submitted
-  # multi-turn stage from the public contract-thinking merge, in about 20 minutes.
+  # eval. 6,235 s (1.7 h) on an RTX 6000 PRO. Without FULL=1 the same script runs only
+  # the submitted multi-turn stage from the public contract-thinking merge, in 20 minutes.
   command: "FULL=1 bash competition/reproduce.sh"
   dataset: "styal/Armstral-3B-pointing-multiturn"
   dataset_code: "arm-lab/tools/build_multiturn.py"
