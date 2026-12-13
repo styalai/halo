@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# One-command reproduction of the submitted multi-turn adapter and its judged eval.
+# Reproduce the submitted model.
 #
-# Trains the multi-turn stage from the public contract-thinking merge, merges the adapter,
-# and scores the base model and the reproduced merge with competition/eval.py. Every input
-# is public and downloaded here; nothing host-specific is hardcoded.
+# Default: the submitted multi-turn stage from the public contract-thinking merge, then
+# the judged eval. About 20 minutes on an RTX 6000 PRO.
 #
 #   bash competition/reproduce.sh
-#   RUN_ROOT=./runs/repro MODEL_PATH=./models/stage1 bash competition/reproduce.sh
 #
-# Outputs: $RUN_ROOT/{sft.yaml,adapter,merged,train.log,merge.log,eval.log,eval.json,
-#                    repro_receipt.json}
+# FULL=1: all three stages from the base model - pointing (17,404 rows), contract and
+# plan (3,300 rows), multi-turn (1,400 rows) - each trained and merged in turn. About
+# 2.3 hours. This is the whole training recipe; the judged command is the eval.
+#
+#   FULL=1 bash competition/reproduce.sh
+#
+# Outputs: $RUN_ROOT/{<stage>-adapter,<stage>-merged,*.log,eval.json,repro_receipt.json}
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -20,67 +23,98 @@ DATA_PATH=${DATA_PATH:-$RUN_ROOT/data}
 STAGE1=${STAGE1:-styal/pointing-halo-contract-thinking-merged}
 DATA=${DATA:-styal/Armstral-3B-pointing-multiturn}
 BASE=${BASE:-mistralai/Ministral-3-3B-Reasoning-2512}
+POINTING_DATA=${POINTING_DATA:-styal/pointing-merged}
+CONTRACT_DATA=${CONTRACT_DATA:-styal/pointing-contract-thinking}
+FULL=${FULL:-0}
 
 export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 export TOKENIZERS_PARALLELISM=false
 export WANDB_MODE=disabled
 
-log() { printf '[reproduce %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+log() { printf '[reproduce %s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 
-mkdir -p "$RUN_ROOT" "$MODEL_PATH" "$DATA_PATH"
+mkdir -p "$RUN_ROOT"
 
-if [[ ! -f "$MODEL_PATH/config.json" ]]; then
-  log "downloading $STAGE1 to $MODEL_PATH"
-  hf download "$STAGE1" --local-dir "$MODEL_PATH"
-fi
-if [[ ! -s "$DATA_PATH/halo/train.jsonl" ]]; then
-  log "downloading $DATA to $DATA_PATH"
-  hf download "$DATA" --repo-type dataset --local-dir "$DATA_PATH"
-fi
+download_model() { # repo dir
+  [[ -f "$2/config.json" ]] || { log "downloading $1 to $2"; hf download "$1" --local-dir "$2"; }
+}
+download_data() { # repo dir
+  [[ -s "$2/halo/train.jsonl" ]] || { log "downloading $1 to $2"; hf download "$1" --repo-type dataset --local-dir "$2"; }
+}
 
-CFG=$RUN_ROOT/sft.yaml
-python3 - "$REPO/arm-lab/configs/halo-sft-multiturn.yaml" "$CFG" \
-  "$MODEL_PATH" "$DATA_PATH/halo/train.jsonl" "$RUN_ROOT/adapter" <<'PY'
-import sys
+render() { # template out model data outdir
+  python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import re, sys
 from pathlib import Path
 tpl, out, model, data, outdir = sys.argv[1:]
 text = Path(tpl).read_text()
-text = text.replace("model_name_or_path: /tmp/merged", f"model_name_or_path: {model}")
-text = text.replace("dataset: /data/halo/train.jsonl", f"dataset: {data}")
-text = text.replace("output_dir: /outputs/sft-multiturn", f"output_dir: {outdir}")
+text = re.sub(r'^model_name_or_path:.*$', f'model_name_or_path: {model}', text, flags=re.M)
+text = re.sub(r'^dataset:.*$', f'dataset: {data}', text, flags=re.M)
+text = re.sub(r'^output_dir:.*$', f'output_dir: {outdir}', text, flags=re.M)
 Path(out).write_text(text)
 PY
+}
+
+train_stage() { # name template model data steps -> prints the merged dir
+  local name=$1 tpl=$2 model=$3 data=$4 steps=$5
+  local outdir=$RUN_ROOT/$name-adapter cfg=$RUN_ROOT/$name.yaml
+  render "$tpl" "$cfg" "$model" "$data" "$outdir"
+  log "training $name: $steps steps"
+  local t0; t0=$(date +%s)
+  python3 "$REPO/scripts/training/sft.py" "$cfg" --max_steps="$steps" --report_to=none \
+    2>&1 | tee "$RUN_ROOT/$name.log" >&2
+  local t1; t1=$(date +%s)
+  echo $((t1 - t0)) > "$RUN_ROOT/$name-train.seconds"
+  local adapter
+  adapter=$(find "$outdir" -name adapter_model.safetensors -printf '%T@ %h\n' \
+            | sort -n | tail -1 | cut -d' ' -f2-)
+  [[ -n "$adapter" ]] || { echo "no adapter_model.safetensors under $outdir" >&2; exit 1; }
+  log "merging $name"
+  local m0; m0=$(date +%s)
+  python3 "$REPO/scripts/after_training/merge_peft_adapters.py" \
+    --adapter_dir "$adapter" --output_dir "$RUN_ROOT/$name-merged" \
+    2>&1 | tee "$RUN_ROOT/$name-merge.log" >&2
+  local m1; m1=$(date +%s)
+  echo $((m1 - m0)) > "$RUN_ROOT/$name-merge.seconds"
+  echo "$RUN_ROOT/$name-merged"
+}
 
 T0=$(date +%s)
-log "training the multi-turn adapter: 1,400 rows, 350 steps"
-python3 "$REPO/scripts/training/sft.py" "$CFG" --max_steps=350 --report_to=none \
-  2>&1 | tee "$RUN_ROOT/train.log"
-T1=$(date +%s)
+if [[ "$FULL" == "1" ]]; then
+  download_model "$BASE" "$RUN_ROOT/base"
+  download_data "$POINTING_DATA" "$RUN_ROOT/data-pointing"
+  download_data "$CONTRACT_DATA" "$RUN_ROOT/data-contract"
+  download_data "$DATA" "$RUN_ROOT/data-multiturn"
+  S1=$(train_stage stage1-pointing "$REPO/arm-lab/configs/halo-sft-v3-exact.yaml" \
+        "$RUN_ROOT/base" "$RUN_ROOT/data-pointing/halo/train-mix.jsonl" 1744)
+  S2=$(train_stage stage2-contract "$REPO/arm-lab/configs/halo-sft-contract-thinking.yaml" \
+        "$S1" "$RUN_ROOT/data-contract/halo/train.jsonl" 1125)
+  FINAL=$(train_stage stage3-multiturn "$REPO/arm-lab/configs/halo-sft-multiturn.yaml" \
+          "$S2" "$RUN_ROOT/data-multiturn/halo/train.jsonl" 350)
+else
+  download_model "$STAGE1" "$MODEL_PATH"
+  download_data "$DATA" "$DATA_PATH"
+  FINAL=$(train_stage stage3-multiturn "$REPO/arm-lab/configs/halo-sft-multiturn.yaml" \
+          "$MODEL_PATH" "$DATA_PATH/halo/train.jsonl" 350)
+fi
 
-ADAPTER=$(find "$RUN_ROOT/adapter" -name adapter_model.safetensors -printf '%T@ %h\n' \
-          | sort -n | tail -1 | cut -d' ' -f2-)
-[[ -n "$ADAPTER" ]] || { echo "no adapter_model.safetensors under $RUN_ROOT/adapter" >&2; exit 1; }
-log "merging $ADAPTER"
-python3 "$REPO/scripts/after_training/merge_peft_adapters.py" \
-  --adapter_dir "$ADAPTER" --output_dir "$RUN_ROOT/merged" 2>&1 | tee "$RUN_ROOT/merge.log"
-T2=$(date +%s)
-
-log "scoring $BASE and the reproduced merge"
-python3 "$REPO/competition/eval.py" --base "$BASE" --model "$RUN_ROOT/merged" \
+log "scoring $BASE and $FINAL"
+E0=$(date +%s)
+python3 "$REPO/competition/eval.py" --base "$BASE" --model "$FINAL" \
   --limit 20 --slices 3 --device cuda --out "$RUN_ROOT/eval.json" \
   2>&1 | tee "$RUN_ROOT/eval.log"
-T3=$(date +%s)
+E1=$(date +%s)
 
-python3 - "$RUN_ROOT" "$T0" "$T1" "$T2" "$T3" "$STAGE1" "$DATA" <<'PY'
+python3 - "$RUN_ROOT" "$T0" "$E1" "$FULL" "$BASE" "$STAGE1" "$DATA" <<'PY'
 import json, sys
 from pathlib import Path
-root, t0, t1, t2, t3, stage1, data = sys.argv[1:]
+root, t0, e1, full, base, stage1, data = sys.argv[1:]
 root = Path(root)
 
-def train_state():
-    files = sorted(root.rglob("trainer_state.json"))
+def train_state(name):
+    files = sorted((root / f"{name}-adapter").rglob("trainer_state.json"))
     if not files:
-        return None
+        return {}
     d = json.loads(files[-1].read_text())
     hist = [h for h in d.get("log_history", []) if isinstance(h.get("loss"), (int, float))]
     return {"global_step": d.get("global_step"), "epoch": d.get("epoch"),
@@ -88,23 +122,30 @@ def train_state():
             "mean_loss": round(sum(h["loss"] for h in hist) / len(hist), 6) if hist else None,
             "log_points": len(hist)}
 
+def seconds(name, kind):
+    path = root / f"{name}-{kind}.seconds"
+    return int(path.read_text()) if path.exists() else None
+
+stages = [name for name in ("stage1-pointing", "stage2-contract", "stage3-multiturn")
+          if (root / f"{name}-merged").exists()]
 receipt = {
-    "stage": "multi-turn from the public contract-thinking merge",
+    "mode": "full three-stage" if full == "1" else "submitted multi-turn stage",
     "checkpoint": "styal/Armstral-3B",
-    "stage1": stage1,
+    "base": base,
+    "stage1_public": stage1,
     "data": data,
-    "train_seconds": int(t1) - int(t0),
-    "merge_seconds": int(t2) - int(t1),
-    "eval_seconds": int(t3) - int(t2),
-    "total_seconds": int(t3) - int(t0),
-    "train": train_state(),
+    "stages": {name: {"train_seconds": seconds(name, "train"),
+                      "merge_seconds": seconds(name, "merge"), **train_state(name)}
+               for name in stages},
+    "eval_seconds": int(e1) - int(t0) - sum((seconds(n, "train") or 0) + (seconds(n, "merge") or 0)
+                                            for n in stages),
+    "total_seconds": int(e1) - int(t0),
     "eval": json.loads((root / "eval.json").read_text()) if (root / "eval.json").exists() else None,
 }
 (root / "repro_receipt.json").write_text(json.dumps(receipt, indent=1) + "\n")
 print("REPRO_RECEIPT " + json.dumps(
-    {k: receipt[k] for k in ("train_seconds", "merge_seconds", "eval_seconds", "total_seconds")}),
-    flush=True)
+    {"mode": receipt["mode"], "total_seconds": receipt["total_seconds"]}), flush=True)
 PY
 
-log "done: $RUN_ROOT/merged"
-echo "REPRO_DONE $RUN_ROOT/merged"
+log "done: $FINAL"
+echo "REPRO_DONE $FINAL"

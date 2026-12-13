@@ -67,13 +67,12 @@ base_commit: "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  # The whole submitted run: downloads the public stage-1 merge and the multi-turn data,
-  # trains the adapter, merges it, and scores the base model and the reproduced merge.
-  command: "bash competition/reproduce.sh"
+  # The judged command is the eval. The training recipe is finetune.command below.
+  command: "python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 --model styal/Armstral-3B --limit 20 --slices 3 --device cuda"
   config: "arm-lab/configs/halo-sft-multiturn.yaml"
   gpus: 1
   hardware: "RTX 6000 PRO"
-  minutes: 20       # 1,174 s end to end: 815 train, 37 merge, 322 eval, downloads included
+  minutes: 6        # 365 s, the eval of both models, downloads included
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -133,8 +132,11 @@ optimization:
 finetune:
   checkpoint: "styal/Armstral-3B"
   recipe: "arm-lab/configs/halo-sft-multiturn.yaml"
-  # The same whole-run script as run.command: it trains, merges and scores.
-  command: "bash competition/reproduce.sh"
+  # The whole training recipe: all three stages from the base model, each trained and
+  # merged in turn (pointing 17,404 rows, contract 3,300, multi-turn 1,400), then the
+  # eval. About 2.3 hours. Without FULL=1 the same script runs only the submitted
+  # multi-turn stage from the public contract-thinking merge, in about 20 minutes.
+  command: "FULL=1 bash competition/reproduce.sh"
   dataset: "styal/Armstral-3B-pointing-multiturn"
   dataset_code: "arm-lab/tools/build_multiturn.py"
   generated_with: []

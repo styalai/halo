@@ -172,23 +172,23 @@ and a freshly rendered frame.</p>
 </div>
 
 <h2>Reproduce</h2>
-<pre># the whole run: download, train, merge, score
-bash competition/reproduce.sh</pre>
-<p>It downloads the public stage-1 merge
-(<code>styal/pointing-halo-contract-thinking-merged</code>) and the public multi-turn data
-(<code>styal/Armstral-3B-pointing-multiturn</code>), trains the adapter for 350 steps,
-merges it, and scores the base model and the reproduced merge. It writes
-<code>runs/reproduce/repro_receipt.json</code> with the losses, the eval table and the wall
-time of each part. Measured on an RTX 6000 PRO: <strong>1,174 s end to end</strong> — 815
-training, 37 merge, 322 eval, downloads included. The reproduced merge scores 100.0%
-action match and <strong>12.9 px</strong> (12.5 / 13.3 / 12.9 per slice), within 0.4 px of
-the shipped 12.5.</p>
-<p>To score the shipped checkpoint without retraining:</p>
-<pre>python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
+<pre># the judged command: the eval, 6 minutes
+python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
                            --model styal/Armstral-3B --limit 20 --slices 3</pre>
-<p>The config is <code>arm-lab/configs/halo-sft-multiturn.yaml</code>: LoRA rank 8, effective
-batch 8, 350 steps, 4,096-token sequences, two epochs of the 1,400-row set. The clips above
-come from the same controller, recorded frame by frame while the episode ran.</p>
+<p>The training recipe, all three stages from the base model:</p>
+<pre>FULL=1 bash competition/reproduce.sh</pre>
+<p>It trains pointing (17,404 rows, 1,744 steps), contract and plan (3,300 rows, 1,125
+steps) and multi-turn (1,400 rows, 350 steps), merges each, and scores the base and the
+final merge. About 2.3 hours; the receipt is
+<code>runs/reproduce/repro_receipt.json</code>. Without <code>FULL=1</code> the same script
+runs only the submitted multi-turn stage from the public stage-1 merge in 20 minutes
+(815 s training, 37 s merge, 322 s eval); that reproduced merge scores 100.0% action match
+and <strong>12.9 px</strong> (12.5 / 13.3 / 12.9 per slice), within 0.4 px of the shipped
+12.5.</p>
+<p>The configs are <code>arm-lab/configs/halo-sft-v3-exact.yaml</code>,
+<code>halo-sft-contract-thinking.yaml</code> and <code>halo-sft-multiturn.yaml</code>:
+LoRA rank 8, 4,096-token sequences. The clips above come from the same controller,
+recorded frame by frame while the episode ran.</p>
 
 <h2>Files</h2>
 <ul>

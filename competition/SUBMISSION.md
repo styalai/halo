@@ -50,32 +50,36 @@ data (scene seeds 10000+) and eval data (seeds 20000+) share no scene, episode o
 
 ## How to reproduce
 
-The judged command is the whole run:
-
-```bash
-bash competition/reproduce.sh
-```
-
-It downloads the public stage-1 merge `styal/pointing-halo-contract-thinking-merged` and
-the public multi-turn data `styal/Armstral-3B-pointing-multiturn`, trains the multi-turn
-adapter for 350 steps, merges it, and scores the base model and the reproduced merge with
-`competition/eval.py`. It writes `runs/reproduce/repro_receipt.json` with the losses, the
-eval table and the wall time of each part.
-
-The config is `arm-lab/configs/halo-sft-multiturn.yaml`: LoRA rank 8, effective batch 8,
-350 steps, 4,096-token sequences, two epochs of the 1,400-row set.
-
-To score the shipped checkpoint without retraining:
+The judged command is the eval of the shipped checkpoint:
 
 ```bash
 python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
     --model styal/Armstral-3B --limit 20 --slices 3 --device cuda
 ```
 
-One GPU; no token, no installs, nothing uploaded. Measured end to end on an RTX 6000 PRO
-in **20 minutes** (1,174 s: 815 training, 37 merge, 322 eval, downloads included). The
-reproduced merge scores 100.0% action match and 12.9 px (12.5 / 13.3 / 12.9 per slice),
-within 0.4 px of the shipped checkpoint's 12.5.
+One GPU; no token, no installs, nothing uploaded. Measured on an RTX 6000 PRO in
+**6 minutes**, downloads of both models included; 753 s on an A10G.
+
+The training recipe is `competition/reproduce.sh`:
+
+```bash
+FULL=1 bash competition/reproduce.sh
+```
+
+It trains all three stages from the base model — pointing on `styal/pointing-merged`
+(17,404 rows, 1,744 steps), contract and plan on `styal/pointing-contract-thinking`
+(3,300 rows, 1,125 steps), multi-turn on `styal/Armstral-3B-pointing-multiturn`
+(1,400 rows, 350 steps) — merges each, and scores the base and the final merge. About
+2.3 hours on an RTX 6000 PRO; the receipt is `runs/reproduce/repro_receipt.json`.
+
+Without `FULL=1` the same script runs only the submitted multi-turn stage from the public
+stage-1 merge, in **20 minutes** (815 s training, 37 s merge, 322 s eval); that reproduced
+merge scores 100.0% action match and 12.9 px (12.5 / 13.3 / 12.9 per slice), within 0.4 px
+of the shipped 12.5.
+
+The configs are `arm-lab/configs/halo-sft-v3-exact.yaml`,
+`arm-lab/configs/halo-sft-contract-thinking.yaml` and
+`arm-lab/configs/halo-sft-multiturn.yaml`: LoRA rank 8, 4,096-token sequences.
 
 ## Platforms used
 
