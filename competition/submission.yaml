@@ -144,7 +144,7 @@ finetune:
   generated_with: []
   eval_command: "python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 --model styal/Armstral-3B --limit 20 --slices 3 --device cuda"
   eval_data: "styal/Armstral-3B-pointing-multiturn, halo/validation.jsonl, 120 rows"
-  post: ""
+  post: "https://x.com/arthurlge/status/2132121662501855514"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
