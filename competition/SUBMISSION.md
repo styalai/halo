@@ -46,18 +46,41 @@ data (scene seeds 10000+) and eval data (seeds 20000+) share no scene, episode o
 
 ## How to reproduce
 
+The judged command, on the public Halo image. It downloads the eval from the public
+dataset first, so the same command runs on the base commit as well as on the submission:
+
 ```bash
-python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
-    --model styal/Armstral-3B --limit 20 --slices 3 --device cuda
+bash -c "python -c \"from huggingface_hub import hf_hub_download; import shutil; \
+shutil.copy(hf_hub_download('styal/Armstral-3B-pointing-multiturn','reproduce/eval.py',\
+repo_type='dataset'),'/tmp/eval.py')\" && python /tmp/eval.py \
+  --base mistralai/Ministral-3-3B-Reasoning-2512 --model styal/Armstral-3B \
+  --limit 20 --slices 3 --device cuda"
 ```
 
 One GPU; measured on an RTX 6000 PRO in 6 minutes, downloads of both models included, and
-on an A10G (24 GB). No token, no installs, nothing uploaded; it prints both models and the
-per-slice table.
+on an A10G (24 GB) in 753 s. No token, no installs, nothing uploaded.
+
+Training, from the public stage-1 model and the public data:
+
+```bash
+hf download styal/pointing-halo-contract-thinking-merged --local-dir /tmp/merged
+hf download styal/Armstral-3B-pointing-multiturn --repo-type dataset --local-dir /data
+halo launch sft arm-lab/configs/halo-sft-multiturn.yaml -- --max_steps=350 --report_to=none
+```
+
+The config is `arm-lab/configs/halo-sft-multiturn.yaml`: LoRA rank 8, effective batch 8,
+350 steps, 4,096-token sequences, two epochs of the 1,400-row set.
+
+## Platforms used
+
+Hugging Face — all the GPU work, about 45 hours (training, the evaluation and the
+closed-loop bench), plus the model, the datasets and this writeup's Space. MuJoCo 4.1.0 —
+the simulator. Nothing ran on a partner platform.
 
 ## What it builds on
 
-None beyond Halo and the base model `mistralai/Ministral-3-3B-Reasoning-2512`.
+None beyond Halo, the base model `mistralai/Ministral-3-3B-Reasoning-2512`, the SO-101 arm
+model from LeRobot, and MuJoCo 4.1.0.
 
 ## Limits
 

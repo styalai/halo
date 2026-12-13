@@ -66,7 +66,10 @@ base_commit: "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 --model styal/Armstral-3B --limit 20 --slices 3 --device cuda"
+  # Downloads the eval from the public dataset first, so the same command runs on the
+  # base commit too: that tree has no competition/eval.py of its own.
+  command: >-
+    bash -c "python -c \"from huggingface_hub import hf_hub_download; import shutil; shutil.copy(hf_hub_download('styal/Armstral-3B-pointing-multiturn','reproduce/eval.py',repo_type='dataset'),'/tmp/eval.py')\" && python /tmp/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 --model styal/Armstral-3B --limit 20 --slices 3 --device cuda"
   config: "arm-lab/configs/halo-sft-multiturn.yaml"
   gpus: 1
   hardware: "RTX 6000 PRO"
@@ -130,11 +133,15 @@ optimization:
 finetune:
   checkpoint: "styal/Armstral-3B"
   recipe: "arm-lab/configs/halo-sft-multiturn.yaml"
-  command: "halo launch sft arm-lab/configs/halo-sft-multiturn.yaml -- --max_steps=350 --report_to=none"
+  # The config reads /tmp/merged and /data/halo/train.jsonl; both are downloaded here
+  # from public repositories, so the recipe runs from a clean checkout.
+  command: >-
+    bash -c "hf download styal/pointing-halo-contract-thinking-merged --local-dir /tmp/merged && hf download styal/Armstral-3B-pointing-multiturn --repo-type dataset --local-dir /data && halo launch sft arm-lab/configs/halo-sft-multiturn.yaml -- --max_steps=350 --report_to=none"
   dataset: "styal/Armstral-3B-pointing-multiturn"
   dataset_code: "arm-lab/tools/build_multiturn.py"
   generated_with: []
-  eval_command: "python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 --model styal/Armstral-3B --limit 20 --slices 3 --device cuda"
+  eval_command: >-
+    bash -c "python -c \"from huggingface_hub import hf_hub_download; import shutil; shutil.copy(hf_hub_download('styal/Armstral-3B-pointing-multiturn','reproduce/eval.py',repo_type='dataset'),'/tmp/eval.py')\" && python /tmp/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 --model styal/Armstral-3B --limit 20 --slices 3 --device cuda"
   eval_data: "styal/Armstral-3B-pointing-multiturn, halo/validation.jsonl, 120 rows"
   post: ""
 
