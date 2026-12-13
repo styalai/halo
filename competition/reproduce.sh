@@ -40,6 +40,19 @@ download_model() { # repo dir
 }
 download_data() { # repo dir
   [[ -s "$2/halo/train.jsonl" ]] || { log "downloading $1 to $2"; hf download "$1" --repo-type dataset --local-dir "$2"; }
+  prepare_data "$2"
+}
+
+prepare_data() { # dir: the older datasets carry absolute /data/ image paths
+  python3 - "$1" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1]).resolve()
+for path in (root / "halo").glob("*.jsonl"):
+    text = path.read_text()
+    if "/data/" in text:
+        path.write_text(text.replace("/data/", str(root) + "/"))
+PY
 }
 
 render() { # template out model data outdir
@@ -81,16 +94,32 @@ train_stage() { # name template model data steps -> prints the merged dir
 
 T0=$(date +%s)
 if [[ "$FULL" == "1" ]]; then
-  download_model "$BASE" "$RUN_ROOT/base"
-  download_data "$POINTING_DATA" "$RUN_ROOT/data-pointing"
-  download_data "$CONTRACT_DATA" "$RUN_ROOT/data-contract"
-  download_data "$DATA" "$RUN_ROOT/data-multiturn"
-  S1=$(train_stage stage1-pointing "$REPO/arm-lab/configs/halo-sft-v3-exact.yaml" \
-        "$RUN_ROOT/base" "$RUN_ROOT/data-pointing/halo/train-mix.jsonl" 1744)
-  S2=$(train_stage stage2-contract "$REPO/arm-lab/configs/halo-sft-contract-thinking.yaml" \
-        "$S1" "$RUN_ROOT/data-contract/halo/train.jsonl" 1125)
-  FINAL=$(train_stage stage3-multiturn "$REPO/arm-lab/configs/halo-sft-multiturn.yaml" \
-          "$S2" "$RUN_ROOT/data-multiturn/halo/train.jsonl" 350)
+  if [[ -n "${MOUNT_ROOT:-}" ]]; then
+    # The datasets are mounted read-only; /data is a symlink to the stage's own set,
+    # because the older rows carry absolute /data/images paths.
+    BASE_MODEL=${BASE_DIR:-$RUN_ROOT/base}
+    [[ -d "$BASE_MODEL" ]] || download_model "$BASE" "$BASE_MODEL"
+    ln -sfn "$MOUNT_ROOT/pointing" /data
+    S1=$(train_stage stage1-pointing "$REPO/arm-lab/configs/halo-sft-v3-exact.yaml" \
+          "$BASE_MODEL" /data/halo/train-mix.jsonl 1744)
+    ln -sfn "$MOUNT_ROOT/contract" /data
+    S2=$(train_stage stage2-contract "$REPO/arm-lab/configs/halo-sft-contract-thinking.yaml" \
+          "$S1" /data/halo/train.jsonl 1125)
+    ln -sfn "$MOUNT_ROOT/multiturn" /data
+    FINAL=$(train_stage stage3-multiturn "$REPO/arm-lab/configs/halo-sft-multiturn.yaml" \
+            "$S2" /data/halo/train.jsonl 350)
+  else
+    download_model "$BASE" "$RUN_ROOT/base"
+    download_data "$POINTING_DATA" "$RUN_ROOT/data-pointing"
+    download_data "$CONTRACT_DATA" "$RUN_ROOT/data-contract"
+    download_data "$DATA" "$RUN_ROOT/data-multiturn"
+    S1=$(train_stage stage1-pointing "$REPO/arm-lab/configs/halo-sft-v3-exact.yaml" \
+          "$RUN_ROOT/base" "$RUN_ROOT/data-pointing/halo/train-mix.jsonl" 1744)
+    S2=$(train_stage stage2-contract "$REPO/arm-lab/configs/halo-sft-contract-thinking.yaml" \
+          "$S1" "$RUN_ROOT/data-contract/halo/train.jsonl" 1125)
+    FINAL=$(train_stage stage3-multiturn "$REPO/arm-lab/configs/halo-sft-multiturn.yaml" \
+            "$S2" "$RUN_ROOT/data-multiturn/halo/train.jsonl" 350)
+  fi
 else
   download_model "$STAGE1" "$MODEL_PATH"
   download_data "$DATA" "$DATA_PATH"

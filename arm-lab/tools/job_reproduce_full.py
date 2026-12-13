@@ -28,18 +28,16 @@ chmod +x /tmp/work/competition/reproduce.sh
 cd /tmp/work
 export RUN_ROOT=/tmp/reproduce
 export FULL=1
+export MOUNT_ROOT=/datasets
+export BASE_DIR=/base
 bash competition/reproduce.sh
 python - <<'PY2'
 from huggingface_hub import HfApi
 api = HfApi()
-for name in ('repro_receipt.json', 'eval.json', 'train.log', 'merge.log', 'eval.log'):
-    try:
-        api.upload_file(path_or_fileobj=f'/tmp/reproduce/{name}',
-                        path_in_repo=f'reproduce-full/{name}',
-                        repo_id='styal/arm-lab-bench-code', repo_type='dataset',
-                        commit_message='Full reproduce: train, merge, eval')
-    except Exception as problem:
-        print('upload', name, problem, flush=True)
+api.upload_folder(folder_path='/tmp/reproduce', repo_id='styal/arm-lab-bench-code',
+                  repo_type='dataset', path_in_repo='reproduce-full',
+                  allow_patterns=['*.json', '*.log'],
+                  commit_message='Full reproduce: three stages, merge, eval')
 print('uploaded reproduce-full', flush=True)
 PY2
 '''
@@ -51,7 +49,7 @@ def main() -> None:
         image="public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
         command=["bash", "-c", SCRIPT],
         flavor="rtx-pro-6000",
-        timeout="2h",
+        timeout="4h",
         name="halo-reproduce-full",
         env={"HF_HOME": "/tmp/hf", "TRANSFORMERS_VERBOSITY": "error",
              "HF_HUB_DISABLE_PROGRESS_BARS": "1",
@@ -59,6 +57,14 @@ def main() -> None:
         secrets={"HF_TOKEN": token},
         volumes=[
             Volume(type="dataset", source=CODE, mount_path="/code", read_only=True),
+            Volume(type="dataset", source="styal/pointing-merged",
+                   mount_path="/datasets/pointing", read_only=True),
+            Volume(type="dataset", source="styal/pointing-contract-thinking",
+                   mount_path="/datasets/contract", read_only=True),
+            Volume(type="dataset", source="styal/Armstral-3B-pointing-multiturn",
+                   mount_path="/datasets/multiturn", read_only=True),
+            Volume(type="model", source="mistralai/Ministral-3-3B-Reasoning-2512",
+                   mount_path="/base", read_only=True),
         ],
     )
     print("submitted", job.id, job.flavor, flush=True)
