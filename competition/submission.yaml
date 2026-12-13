@@ -42,7 +42,7 @@ description: >-
   time from the arm's own motion (direct linear transform over six or more poses, RANSAC
   against bad pointings), so the pixel becomes a 3D ray and the ray becomes a joint solution;
   a camera that is moved is re-estimated instead of invalidating the model. Training is
-  multi-turn supervised fine-tuning in Halo (LoRA, rank 8, one epoch on 1,400 episodes),
+  multi-turn supervised fine-tuning in Halo (LoRA, rank 8, two epochs on 1,400 episodes),
   built on a pointing adapter and then a contract-thinking adapter so the first turn states
   the scene and the plan in a short [THINK] block and later turns answer with the primitive
   alone. On the held-out
@@ -94,7 +94,9 @@ result:
     (do_sample=False), so the three repeats are disjoint data slices rather than seeds. The
     checkpoint's mean error reproduces within 0.1 px between runs on different GPUs; the base
     model's moves further (134.5 px on an A10G, 126.4 px here) because it names no valid
-    action and the point it writes is arbitrary. The validation scenes come from seed range
+    action and the point it writes is arbitrary. The log in artifacts names the eval dataset
+    by its former name, styal/pointing-contract-multiturn: the repository was renamed to
+    styal/Armstral-3B-pointing-multiturn, and both ids resolve to the same commit. The validation scenes come from seed range
     20000+ and the training scenes from 10000+: no scene, episode or image is shared. One
     RTX 6000 PRO.
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
@@ -195,7 +197,7 @@ notes: >-
   the primitive grammar on 3,300 contract rows (styal/pointing-contract-thinking), then the
   multi-turn adapter submitted here, on 1,400 scripted episodes
   (styal/Armstral-3B-pointing-multiturn) with continuation, failure-recovery and done turns
-  (LoRA rank 8, one epoch, 350 steps at effective batch 8). The pixel is the only coordinate
+  (LoRA rank 8, two epochs, 350 steps at effective batch 8). The pixel is the only coordinate
   the model emits; the camera, the ray and the joint solution are geometry in arm-lab/vla
   and arm-lab/tools/calib_lab.py. The closed-loop evidence is in the writeup and in
   competition/artifacts/multiturn-pick.json.
