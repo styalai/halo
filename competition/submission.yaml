@@ -73,7 +73,7 @@ run:
   config: "arm-lab/configs/halo-sft-multiturn.yaml"
   gpus: 1
   hardware: "RTX 6000 PRO"
-  minutes: 6        # 365 s, timed inside the job, downloads of both models included
+  minutes: 20       # 1,174 s end to end: 815 train, 37 merge, 322 eval, downloads included
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)

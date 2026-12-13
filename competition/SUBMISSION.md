@@ -73,7 +73,9 @@ python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
 ```
 
 One GPU; no token, no installs, nothing uploaded. Measured end to end on an RTX 6000 PRO
-in <!-- minutes --> minutes.
+in **20 minutes** (1,174 s: 815 training, 37 merge, 322 eval, downloads included). The
+reproduced merge scores 100.0% action match and 12.9 px (12.5 / 13.3 / 12.9 per slice),
+within 0.4 px of the shipped checkpoint's 12.5.
 
 ## Platforms used
 

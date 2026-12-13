@@ -179,7 +179,10 @@ bash competition/reproduce.sh</pre>
 (<code>styal/Armstral-3B-pointing-multiturn</code>), trains the adapter for 350 steps,
 merges it, and scores the base model and the reproduced merge. It writes
 <code>runs/reproduce/repro_receipt.json</code> with the losses, the eval table and the wall
-time of each part.</p>
+time of each part. Measured on an RTX 6000 PRO: <strong>1,174 s end to end</strong> — 815
+training, 37 merge, 322 eval, downloads included. The reproduced merge scores 100.0%
+action match and <strong>12.9 px</strong> (12.5 / 13.3 / 12.9 per slice), within 0.4 px of
+the shipped 12.5.</p>
 <p>To score the shipped checkpoint without retraining:</p>
 <pre>python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
                            --model styal/Armstral-3B --limit 20 --slices 3</pre>
