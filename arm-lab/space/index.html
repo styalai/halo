@@ -172,18 +172,20 @@ and a freshly rendered frame.</p>
 </div>
 
 <h2>Reproduce</h2>
-<pre># one command, on the public Halo image, no installs, no token
-python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
+<pre># the whole run: download, train, merge, score
+bash competition/reproduce.sh</pre>
+<p>It downloads the public stage-1 merge
+(<code>styal/pointing-halo-contract-thinking-merged</code>) and the public multi-turn data
+(<code>styal/Armstral-3B-pointing-multiturn</code>), trains the adapter for 350 steps,
+merges it, and scores the base model and the reproduced merge. It writes
+<code>runs/reproduce/repro_receipt.json</code> with the losses, the eval table and the wall
+time of each part.</p>
+<p>To score the shipped checkpoint without retraining:</p>
+<pre>python competition/eval.py --base mistralai/Ministral-3-3B-Reasoning-2512 \
                            --model styal/Armstral-3B --limit 20 --slices 3</pre>
-<p>It scores both models on three held-out slices of the public dataset and prints action
-match and pixel error per slice. The clips above come from the same controller, recorded
-frame by frame while the episode ran.</p>
-<p><strong>Training</strong>, from the public stage-1 model and the public data:</p>
-<pre>hf download styal/pointing-halo-contract-thinking-merged --local-dir /tmp/merged
-hf download styal/Armstral-3B-pointing-multiturn --repo-type dataset --local-dir /data
-halo launch sft arm-lab/configs/halo-sft-multiturn.yaml -- --max_steps=350 --report_to=none</pre>
 <p>The config is <code>arm-lab/configs/halo-sft-multiturn.yaml</code>: LoRA rank 8, effective
-batch 8, 350 steps, 4,096-token sequences, two epochs of the 1,400-row set.</p>
+batch 8, 350 steps, 4,096-token sequences, two epochs of the 1,400-row set. The clips above
+come from the same controller, recorded frame by frame while the episode ran.</p>
 
 <h2>Files</h2>
 <ul>
