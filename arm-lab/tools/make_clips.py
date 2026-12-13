@@ -1,8 +1,12 @@
 """Record one pick clip and one push clip from the model's own front camera.
 
 No second view: every frame is `scene.render(camera="front")`, the image the model is given.
-The pick tries the exact-aim pixels until one holds (the grasp is a knife edge), and the
-clip kept is the successful episode, not a re-enactment.
+Real time: a frame every four 0.02 s steps, played at 1/(4*0.02) fps, and the controller at
+the slower speeds the Colab notebook sets. The pick tries poses until one holds (the grasp is
+a knife edge) and the clip kept is the successful episode, not a re-enactment.
+
+The cubes differ from the ones in the combined clip (`make_post_clip.py`, red push then red
+pick) so the page does not show the same take three times.
 
     ./.venv/bin/python tools/make_clips.py
 """
@@ -16,13 +20,21 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import tools.calib_lab as controller
 from tools.calib_lab import Lab
-from tools.make_demo import write_video
+from tools.make_post_clip import write_video
 from vla import calib
 
 SIZE = 640
-EVERY = 5
-FPS = 12
+EVERY = 4                      # one frame per 0.08 s of simulation
+FPS = 1.0 / (EVERY * 0.02)     # 12.5, real time
+
+PICK_CUBES = ("green_cube", "yellow_cube", "red_cube")   # first one that holds
+PUSH_CUBE = "blue_cube"
+
+controller.JOINT_SPEED = 1.7
+controller.APPROACH_SPEED = 0.7
+controller.GRIP_SPEED = 1.4
 
 
 def frame_of(lab: Lab) -> np.ndarray:
@@ -30,7 +42,7 @@ def frame_of(lab: Lab) -> np.ndarray:
 
 
 def true_projection(lab: Lab) -> np.ndarray:
-    """The camera that actually made the frame, for the exact-aim clips."""
+    """The camera that actually made the frame."""
     rng = np.random.default_rng(1)
     pts3 = np.column_stack([rng.uniform(0.06, 0.30, 40),
                             rng.uniform(-0.25, 0.05, 40),
@@ -52,7 +64,7 @@ def drive(lab: Lab, frames: list) -> None:
             frames.append(frame_of(lab))
         if lab.settled(0.02) and not lab.queue and not lab.close_then and lab.carry is None:
             break
-    for _ in range(10):
+    for _ in range(12):
         lab.drain()
         lab.step(0.02)
         frames.append(frame_of(lab))
@@ -71,42 +83,47 @@ def main() -> None:
     exact = true_projection(lab)
     cubes = {name: np.asarray(point, float)
              for name, point in lab.scene.state().cubes.items()}
-    red = cubes["red_cube"]
-    green = cubes["green_cube"]
 
     pick = None
-    tries = [
-        ("calibrated red", calibrated, (220.0, 413.0)),
-        ("exact red", exact, pixel(lab, red)),
-        ("exact red +2", exact, pixel(lab, red) + np.array([2.0, -2.0])),
-        ("exact green", exact, pixel(lab, green)),
-    ]
-    for label, projection, point in tries:
-        lab.projection = projection
-        lab.reset_scene()
-        frames = [frame_of(lab)]
-        lab.command("pick", float(point[0]), float(point[1]))
-        drive(lab, frames)
-        rise = lab.pick_rise_mm()
-        print("pick try", label, point, "->", rise, "mm |", lab.message, flush=True)
-        if rise is not None and rise >= 40:
-            pick = (label, frames, rise)
+    for name in PICK_CUBES:
+        point = pixel(lab, cubes[name])
+        tries = [("calibrated", calibrated, point),
+                 ("exact", exact, point),
+                 ("exact +2", exact, point + np.array([2.0, -2.0])),
+                 ("calibrated +2", calibrated, point + np.array([2.0, -2.0]))]
+        for label, projection, aim in tries:
+            lab.projection = projection
+            lab.reset_scene()
+            frames = [frame_of(lab)]
+            lab.command("pick", float(aim[0]), float(aim[1]))
+            drive(lab, frames)
+            rise = lab.pick_rise_mm()
+            print("pick", name, label, np.round(aim, 1), "->", rise, "mm |", lab.message,
+                  flush=True)
+            if rise is not None and rise >= 40:
+                pick = (name, label, frames, rise)
+                break
+        if pick is not None:
             break
     if pick is None:
         raise SystemExit("no pick held on any try")
-    write_video(pick[1], Path("space/assets/pick.mp4"), fps=FPS)
-    print("pick clip", pick[0], pick[2], "mm |", len(pick[1]), "frames")
+
+    write_video(pick[2], Path("space/assets/pick.mp4"), fps=FPS)
+    print(f"pick clip {pick[0]} ({pick[1]}) {pick[3]:.1f} mm | {len(pick[2])} frames",
+          flush=True)
 
     lab.projection = calibrated
     lab.reset_scene()
-    goal = red + np.array([0.045, 0.0, 0.0])
-    u, v = pixel(lab, red)
+    cube = cubes[PUSH_CUBE]
+    goal = cube + np.array([0.045, 0.0, 0.0])
+    u, v = pixel(lab, cube)
     gu, gv = pixel(lab, goal)
     frames = [frame_of(lab)]
     lab.command("push", float(u), float(v), toward=(float(gu), float(gv)))
     drive(lab, frames)
     write_video(frames, Path("space/assets/push.mp4"), fps=FPS)
-    print("push clip", lab.push_moved, "mm |", lab.message, "|", len(frames), "frames")
+    print(f"push clip {PUSH_CUBE} {lab.push_moved:.1f} mm | {lab.message} | "
+          f"{len(frames)} frames", flush=True)
 
 
 if __name__ == "__main__":
