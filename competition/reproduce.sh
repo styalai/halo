@@ -21,6 +21,10 @@ STAGE1=${STAGE1:-styal/pointing-halo-contract-thinking-merged}
 DATA=${DATA:-styal/Armstral-3B-pointing-multiturn}
 BASE=${BASE:-mistralai/Ministral-3-3B-Reasoning-2512}
 
+export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
+export TOKENIZERS_PARALLELISM=false
+export WANDB_MODE=disabled
+
 log() { printf '[reproduce %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
 mkdir -p "$RUN_ROOT" "$MODEL_PATH" "$DATA_PATH"

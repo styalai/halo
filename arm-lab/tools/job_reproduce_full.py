@@ -14,6 +14,10 @@ CODE = "styal/arm-lab-bench-code"
 SCRIPT = r'''set -e
 mkdir -p /tmp/work /tmp/reproduce
 cp -a /workspace/. /tmp/work/
+# The checkout's halo and scripts, not the image's: the submitted config uses the
+# vision_lr key that the branch adds to halo/.
+rm -rf /tmp/work/halo /tmp/work/scripts
+cp -a /code/repo/halo /code/repo/scripts /tmp/work/
 mkdir -p /tmp/work/competition /tmp/work/arm-lab/configs
 cp /code/submission/competition/reproduce.sh /tmp/work/competition/
 cp /code/submission/competition/eval.py /tmp/work/competition/
