@@ -62,18 +62,19 @@ to train, and designed to move between setups without retraining.</p>
 <h2>What it does, on the front camera</h2>
 <div class="grid">
   <div>
-    <video src="assets/push.mp4" controls muted playsinline loop></video>
-    <p class="cap"><strong>Push, red — completed.</strong> 19 mm toward the target, 4 mm off
-    line. Push succeeds 34 of 44 times on the closed-loop bench.</p>
+    <video src="assets/pick.mp4" controls muted playsinline loop></video>
+    <p class="cap"><strong>Pick, red — held.</strong> The closing midpoint goes to the cube,
+    the jaws close and lift it clear of the bench. Pick holds 2 of 16 on the first turn and
+    6 of 16 with up to three turns on the closed-loop pick bench.</p>
   </div>
   <div>
-    <video src="assets/push-green.mp4" controls muted playsinline loop></video>
-    <p class="cap"><strong>Push, green — completed.</strong> 31 mm toward the target, 0 mm
-    off line. Same model, same controller, a different colour and a different scene seed.</p>
+    <video src="assets/push.mp4" controls muted playsinline loop></video>
+    <p class="cap"><strong>Push, red — moved.</strong> 77 mm toward the target, 7 mm off
+    line. Push succeeds 34 of 44 times on the closed-loop bench.</p>
   </div>
 </div>
 <p class="cap">Each clip is the single front camera the model sees, recorded from the
-simulator frame by frame. There is no top camera, here or in the controller.</p>
+simulator frame by frame. There is no second view, here or in the controller.</p>
 
 <h2>2. How it works</h2>
 <p><strong>The solver.</strong> Each setup needs a one-time 16-point calibration: move the
